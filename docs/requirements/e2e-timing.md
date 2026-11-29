@@ -5,7 +5,7 @@ status: active
 scope: testing, operations
 authority: normative
 clause-id-prefix: REQ-E2E-TIMING
-related: REQ-TELEMETRY, REQ-TYPESCRIPT-CLOCK, CORE-OPS-133
+related: REQ-TELEMETRY, REQ-TYPESCRIPT-CLOCK, CORE-OPS-133, CORE-OPS-138
 ---
 
 # Время прогона e2e
@@ -30,3 +30,4 @@ related: REQ-TELEMETRY, REQ-TYPESCRIPT-CLOCK, CORE-OPS-133
 
 5. <a id="REQ-E2E-TIMING-005"></a> **REQ-E2E-TIMING-005** — Адрес приёма — `E2E_TIMING_URL`: только `https`, `http` — только на localhost; ключ — из файла `E2E_TIMING_TOKEN_FILE` заголовком `Authorization: Bearer`, сам ключ в переменных и аргументах не передаётся. Без адреса запись остаётся в файлах.
 6. <a id="REQ-E2E-TIMING-006"></a> **REQ-E2E-TIMING-006** — Сбой записи, истории или отправки прогон не роняет: сборщик выходит с кодом 0 и сообщением. Код 2 — только ошибка аргументов вызова.
+7. <a id="REQ-E2E-TIMING-007"></a> **REQ-E2E-TIMING-007** — Приём за Cloudflare Access: если заданы оба файла `E2E_TIMING_ACCESS_ID_FILE` и `E2E_TIMING_ACCESS_SECRET_FILE`, отправка несёт их значения заголовками `CF-Access-Client-Id` и `CF-Access-Client-Secret` вместе с ключом `Bearer`; задан один из двух — отказ отправки без запроса. Отправка всегда несёт свой `User-Agent` вида `e2e-timing/<версия>`. Значения ключей не попадают ни в сообщения, ни в ошибки; `~` в путях раскрывается так же, как у `E2E_TIMING_TOKEN_FILE`.

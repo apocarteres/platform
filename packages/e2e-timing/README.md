@@ -34,4 +34,9 @@ npx e2e-timing collect --root . --stand "$STAND" --out test-results/e2e-timing.j
 
 Переменные: `E2E_RUNNER`, `E2E_MACHINE` — метки; `E2E_TIMING_URL` — приём
 (https, http — только localhost); `E2E_TIMING_TOKEN_FILE` — файл ключа.
+Приём за Cloudflare Access: `E2E_TIMING_ACCESS_ID_FILE` и
+`E2E_TIMING_ACCESS_SECRET_FILE` — файлы сервисного ключа, задаются парой и
+уходят заголовками `CF-Access-Client-Id` и `CF-Access-Client-Secret`. Отправка
+всегда несёт `User-Agent: e2e-timing/<версия>`; значения ключей в сообщения не
+попадают.
 Сбой записи или отправки — код 0 и сообщение; код 2 — ошибка аргументов.

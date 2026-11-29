@@ -5,7 +5,7 @@ status: done
 scope: testing, tooling
 authority: supporting
 priority: P1
-release: unassigned
+release: RELEASE-20-5-0
 related: REQ-E2E-TIMING, CORE-OPS-133
 ---
 

@@ -346,8 +346,8 @@ test('шлагбаум закрытия: коммит без задачи, за�
   }
 });
 
-// REQ-PUBLISHING-004, REQ-DEPS-010
-test('выпуск ядра при внешнем хранилище: несовместимое младшей версией и смена компонентов без полного прогона держат закрытие', async () => {
+// REQ-PUBLISHING-004, REQ-PUBLISHING-005, REQ-DEPS-010
+test('выпуск ядра при внешнем хранилище: несовместимое младшей версией или без описания миграции и смена компонентов без полного прогона держат закрытие', async () => {
   const p = await project({ extra: { release: { scheme: 'semver' } } });
   const put = async (file, content) => {
     await mkdir(path.dirname(path.join(p.root, file)), { recursive: true });
@@ -394,13 +394,21 @@ test('выпуск ядра при внешнем хранилище: несов
     assert.match((await p.command('release', 'full-run')).stderr, /уже объявлено/);
     await p.commit('SHOP-OPS-001 Полный прогон');
     await p.attest();
+    const undescribed = await closeRelease(p.root, context());
+    assert.equal(undescribed.closed, false);
+    assert.deepEqual(undescribed.problems.map((problem) => problem.slice(0, 38)), ['У выпуска v2.0.0 нет описания миграции']);
+    assert.equal(await tagCommit(p.root, 'v2.0.0'), null);
+    await put('packages/project-conventions/declared-changes.json',
+      JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'], migration: ['ждать 204'] } } }));
+    await p.commit('SHOP-OPS-001 Описание миграции');
+    await p.attest();
 
     p.store.state.failOperation = 'closeRelease';
     const broken = await p.command('release', 'close');
     assert.equal(broken.code, 1);
     assert.doesNotMatch(broken.stdout, /Цена обновления/);
     // REQ-PUBLISHING-015
-    const cost = /## Цена обновления\n\nНесовместимо \(1\).*\n- ответ 200 стал 204\n\nВерсии компонентов \(1\).*\n- tools\.jackson:jackson-bom 3\.1\.5 → 3\.1\.7\n/;
+    const cost = /## Цена обновления\n\nНесовместимо \(1\).*\n- ответ 200 стал 204\n\nМиграция:\n- ждать 204\n\nВерсии компонентов \(1\).*\n- tools\.jackson:jackson-bom 3\.1\.5 → 3\.1\.7\n/;
     const replayed = await p.command('release', 'close');
     assert.equal(replayed.code, 0, replayed.stderr);
     assert.match(replayed.stdout, /доведено по манифесту/);

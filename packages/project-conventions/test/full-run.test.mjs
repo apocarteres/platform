@@ -65,14 +65,14 @@ test('версии компонентов читаются из управлен
 test('цена обновления называет изменённые версии компонентов и полный прогон, несовместимостью их не считая', () => {
   const before = { ...EMPTY, components: componentsOf(pom('4.0.8', null)) };
   const after = { ...EMPTY, components: componentsOf(pom('4.0.9', '3.1.7')) };
-  const lines = costSection(changesBetween(before, after));
+  const lines = costSection({ changes: changesBetween(before, after) });
   assert.match(lines[0], /^Несовместимого нет/);
   const at = lines.findIndex((line) => line.startsWith('Версии компонентов (2)'));
   assert.ok(at !== -1, lines.join('\n'));
   assert.match(lines[at], /полный прогон/);
   assert.ok(lines.includes('- org.springframework.boot:spring-boot-dependencies 4.0.8 → 4.0.9'), lines.join('\n'));
   assert.ok(lines.includes('- tools.jackson:jackson-bom закреплено ядром: 3.1.7'), lines.join('\n'));
-  assert.equal(costSection(changesBetween(before, before)).some((line) => line.startsWith('Версии компонентов')), false);
+  assert.equal(costSection({ changes: changesBetween(before, before) }).some((line) => line.startsWith('Версии компонентов')), false);
 });
 
 // REQ-DEPS-010, REQ-RELEASE-013
@@ -134,6 +134,9 @@ test('выпуск ядра со сменой версий без обязате
     await writeFile(file, JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'] } } }));
     const misplaced = await closability(root, { scheme: 'semver' });
     assert.ok(misplaced.problems.some((problem) => problem.includes('не под номером выпуска v1.0.1: 2.0.0')), misplaced.problems.join('\n'));
+    // REQ-PUBLISHING-005
+    const undescribed = (state) => state.problems.some((problem) => problem.includes('нет описания миграции'));
+    assert.equal(undescribed(misplaced), false, 'младшей версии описание не нужно');
     await rm(file);
 
     const declared = await declareFullRun(root, { scheme: 'semver' });
@@ -149,6 +152,15 @@ test('выпуск ядра со сменой версий без обязате
     await writeReceipt(root, { commit: head, completedAt: DAY, checks: ['verify'], run: { command: 'mise run verify', exitCode: 0 } });
     const after = await closability(root, { scheme: 'semver' });
     assert.deepEqual(after.problems.filter((problem) => problem.includes('full-run')), [], after.problems.join('\n'));
+
+    // REQ-PUBLISHING-005
+    const document = path.join(root, 'docs/releases/RELEASE-1-0-1.md');
+    await writeFile(path.join(root, 'docs/releases/RELEASE-2-0-0.md'), (await readFile(document, 'utf8')).replaceAll('RELEASE-1-0-1', 'RELEASE-2-0-0'));
+    await rm(document);
+    await writeFile(file, JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'] } } }));
+    assert.equal(undescribed(await closability(root, { scheme: 'semver' })), true);
+    await writeFile(file, JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'], migration: ['ждать 204'] } } }));
+    assert.equal(undescribed(await closability(root, { scheme: 'semver' })), false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

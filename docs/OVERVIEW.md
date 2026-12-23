@@ -70,8 +70,8 @@ deployment become exit criteria at close, are marked with `release mark`, and
 hold `release finish` until marked. A ticket ships no earlier than the tickets
 it `depends-on`: close refuses an unreleased dependency outside the release, and
 the composition numbers the rollout order. Breaking changes of the core are major versions with a
-migration section, and `conventions upgrade-report --from X.Y.Z` lists what
-each release since then breaks, adds or obliges.
+migration description, and `conventions upgrade-report --from X.Y.Z` lists what
+each release since then breaks, how to migrate, and what it adds or obliges.
 
 ## Obligations
 

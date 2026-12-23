@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { RULES } from '../lib/rules.mjs';
 import {
   DECLARED_FILE, breakingReasons, changesBetween, changesHistory, costSection, declaredProblems, declaredVersions,
-  majorProblem, misplacedProblem, packagedHistory, reportLines, upgradeCost,
+  majorProblem, migrationProblem, misplacedProblem, packagedHistory, reportLines, upgradeCost,
 } from '../lib/release/changes.mjs';
 import { SURFACE_CACHE, commandsOf, contractOf, rulesOf, surfaceAt } from '../lib/release/surface.mjs';
 import { environmentWithoutGit } from '../lib/release/git.mjs';
@@ -91,7 +91,7 @@ test('отчёт об обновлении берёт выпуски строг�
 
 // REQ-PUBLISHING-015
 test('раздел цены обновления говорит прямо, когда несовместимого нет', () => {
-  const lines = costSection(changesBetween(EMPTY, surface({ commands: ['unknown'] })));
+  const lines = costSection({ changes: changesBetween(EMPTY, surface({ commands: ['unknown'] })) });
   assert.match(lines[0], /^Несовместимого нет/);
   assert.ok(lines.includes('- команда conventions unknown'));
 });
@@ -102,7 +102,7 @@ test('правило, включаемое объявлением проекта
   const changes = changesBetween(EMPTY, surface({ rules: [optIn] }));
   assert.deepEqual(breakingReasons(changes), [], 'у необъявивших check не краснеет');
 
-  const lines = costSection(changes);
+  const lines = costSection({ changes });
   assert.match(lines[0], /^Несовместимого нет/);
   const at = lines.findIndex((line) => line.startsWith('Включается объявлением (1)'));
   assert.ok(at !== -1, lines.join('\n'));
@@ -239,7 +239,7 @@ test('объявленное автором берётся только из ф�
     await coreAt(root, { ...base, commands: ['check', 'health', 'store'], tag: 'v1.2.0' });
     assert.deepEqual((await changesHistory(root)).map((entry) => entry.breaking), [[], []], 'без файла объявленного нет');
 
-    await declare({ '1.1.0': { breaking: ['ответ 200 стал 204'] }, '1.2.0': { seesMore: ['стрелка в теге'] }, '1.3.0': { breaking: ['ещё не вышло'] } });
+    await declare({ '1.1.0': { breaking: ['ответ 200 стал 204'] }, '1.2.0': { seesMore: ['стрелка в теге'] }, '1.3.0': { breaking: ['ещё не вышло'], migration: ['подождать'] } });
     const history = await changesHistory(root);
     assert.deepEqual(history.map((entry) => entry.breaking), [['ответ 200 стал 204'], []]);
     assert.deepEqual(history.map((entry) => entry.seesMore), [[], ['стрелка в теге']]);
@@ -248,6 +248,8 @@ test('объявленное автором берётся только из ф�
     await writeFile(path.join(root, 'docs/releases/RELEASE-1-2-0.md'), '# Выпуск\n\n## Несовместимые изменения\n\n- снят адрес\n');
     assert.deepEqual(await changesHistory(root), history);
     assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0' })).breaking, ['ещё не вышло']);
+
+    assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0' })).migration, ['подождать']);
 
     const cost = (version) => upgradeCost(root, { from: 'v1.2.0', version });
     assert.equal(misplacedProblem(await cost('1.3.0'), { from: 'v1.2.0', tag: 'v1.3.0' }), null, 'записи вышедших версий не мешают');
@@ -268,13 +270,41 @@ test('файл объявленного ядром читается и несё�
   assert.deepEqual(declaredProblems({ '1.0.0': { breaking: [''] } }), ['1.0.0: breaking — перечень непустых строк']);
 });
 
+// REQ-PUBLISHING-005
+test('старшая версия без описания миграции не выходит, а описание видно в отчёте об обновлении', () => {
+  const nothing = changesBetween(EMPTY, EMPTY);
+  const cost = (breaking, migration = []) => ({ changes: nothing, breaking, migration });
+  const major = { from: 'v1.2.0', tag: 'v2.0.0' };
+  assert.match(migrationProblem(cost(['ответ 200 стал 204']), major), /У выпуска v2\.0\.0 нет описания миграции.*под номером 2\.0\.0 перечнем migration/);
+  assert.notEqual(migrationProblem(cost([]), major), null, 'старшая версия без найденного несовместимого тоже описывает переход');
+  assert.equal(migrationProblem(cost(['ответ 200 стал 204'], ['ждать 204']), major), null);
+  assert.equal(migrationProblem(cost([]), { from: 'v1.2.0', tag: 'v1.3.0' }), null, 'совместимая версия описания не требует');
+  assert.equal(migrationProblem(cost(['ответ 200 стал 204']), { from: 'v1.2.0', tag: 'v1.3.0' }), null, 'сначала меняется номер: об этом говорит majorProblem');
+  assert.equal(migrationProblem(null, { from: null, tag: 'v1.0.0' }), null);
+
+  const entry = (version, declared, migration) => ({ version, changes: nothing, declared, seesMore: [], migration, breaking: declared });
+  const report = reportLines([entry('2.0.0', ['ответ 200 стал 204'], ['ждать 204']), entry('3.0.0', [], ['правок не требуется'])], { from: '1.2.0' });
+  assert.ok(report.includes('Миграция описана в 2 выпуск(ах): 2.0.0, 3.0.0.'), report.join('\n'));
+  assert.match(report.join('\n'), /2\.0\.0\n {2}Несовместимо \(1\).*\n {2}- ответ 200 стал 204\n\n {2}Миграция:\n {2}- ждать 204\n\n3\.0\.0\n {2}Миграция:\n {2}- правок не требуется$/);
+  assert.doesNotMatch(costSection({ changes: nothing, migration: ['настроить'] })[0], /не меняет объявленного поведения/);
+});
+
+// REQ-PUBLISHING-005
+test('у каждой вышедшей старшей версии после 1.0.0 описание миграции есть в файле данных', async () => {
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const versions = await declaredVersions(root);
+  const majors = Object.keys(versions).filter((version) => version.endsWith('.0.0'));
+  assert.ok(majors.length >= 19, majors.join(', '));
+  assert.deepEqual(majors.filter((version) => (versions[version].migration ?? []).length === 0), []);
+});
+
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015
 test('исправление проверки объявляется «видит больше», несовместимостью не считается, но в отчёте видно', () => {
   const seesMore = ['правило больше не обрывает тег на стрелке'];
   const nothing = changesBetween(EMPTY, EMPTY);
   assert.deepEqual(breakingReasons(nothing), [], 'младшая версия допустима');
 
-  const section = costSection(nothing, [], seesMore);
+  const section = costSection({ changes: nothing, seesMore });
   assert.match(section[0], /^Несовместимого нет: требования и объявленное поведение не менялись, но проверка видит больше/);
   assert.ok(section.includes('- правило больше не обрывает тег на стрелке'));
 
@@ -298,7 +328,7 @@ test('контракт: снятая точка, ответ или поле и �
   const grown = surface({ contract: contractOf(contract({ paths: { '/api/auth/policy': { get: { responses: { 200: {} } } } }, fields: { human: {} } }), 'auth') });
   const added = changesBetween(before, grown);
   assert.deepEqual(breakingReasons(added), []);
-  assert.ok(costSection(added).some((line) => line.includes('в контракте — auth: точка GET /api/auth/policy')));
+  assert.ok(costSection({ changes: added }).some((line) => line.includes('в контракте — auth: точка GET /api/auth/policy')));
 
   const born = changesBetween(surface({}), before);
   assert.deepEqual(breakingReasons(born), [], 'появление контракта с обязательными полями новых схем — не несовместимость');

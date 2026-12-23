@@ -9,7 +9,7 @@ import {
   loadObligations, obligationState, overdueObligations, pendingObligations, readState, writeState,
 } from './obligations.mjs';
 import { attested, receiptFor } from './receipt.mjs';
-import { COST_SECTION, costSection, majorProblem, misplacedProblem, upgradeCost } from './changes.mjs';
+import { COST_SECTION, costSection, majorProblem, migrationProblem, misplacedProblem, upgradeCost } from './changes.mjs';
 import {
   commitStanding, commitsInRange, reachableSince, ticketIdsAt, ticketOf, tipOf,
 } from './commits.mjs';
@@ -91,6 +91,9 @@ export async function closability(root, { scheme, retagging = false }) {
   if (major !== null) problems.push(major);
   const misplaced = cost === null ? null : misplacedProblem(cost, { from: await previousReleaseTag(root, existing, scheme), tag });
   if (misplaced !== null) problems.push(misplaced);
+  // REQ-PUBLISHING-005
+  const migration = cost === null ? null : migrationProblem(cost, { from: await previousReleaseTag(root, existing, scheme), tag });
+  if (migration !== null) problems.push(migration);
   // REQ-DEPS-010
   const fullRun = fullRunProblem(cost, obligations, tag === null ? null : tag.replace(/^v/, ''));
   if (fullRun !== null) problems.push(fullRun);
@@ -270,7 +273,7 @@ export async function closeRelease(root, { scheme }) {
   content = replaceSection(content, '## Результат', resultLines(receipt, commit, tag));
   // REQ-PUBLISHING-015
   if (state.cost !== null) {
-    content = withSection(content, COST_SECTION, costSection(state.cost.changes, state.cost.declared, state.cost.seesMore), '## Результат');
+    content = withSection(content, COST_SECTION, costSection(state.cost), '## Результат');
   }
   const closedNow = state.obligations
     .filter((obligation) => composition.some((item) => (item.metadata.get('obligation') ?? '') === obligation.id))
@@ -693,7 +696,7 @@ export async function recloseRelease(root, { scheme, reason }) {
   content = replaceSection(content, '## Результат', resultLines(receipt, head, tag));
   // REQ-PUBLISHING-015
   if (state.cost !== null) {
-    content = withSection(content, COST_SECTION, costSection(state.cost.changes, state.cost.declared, state.cost.seesMore), '## Результат');
+    content = withSection(content, COST_SECTION, costSection(state.cost), '## Результат');
   }
   const closedNow = state.obligations
     .filter((obligation) => composition.some((item) => (item.metadata.get('obligation') ?? '') === obligation.id))

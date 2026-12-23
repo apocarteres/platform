@@ -133,7 +133,7 @@ async function close(root, context, reason) {
   else if (retagging) console.log(`Тег ${result.tag} перенесён: ${result.from.slice(0, 8)} → ${result.commit.slice(0, 8)}.`);
   else console.log(`Первый шаг закрытия ${result.id} выполнен: коммит ${result.commit.slice(0, 8)}, задач в составе ${result.composition.length}.`);
   // REQ-PUBLISHING-015
-  if (result.cost) for (const line of [COST_SECTION, '', ...costSection(result.cost.changes, result.cost.declared, result.cost.seesMore), '']) console.log(line);
+  if (result.cost) for (const line of [COST_SECTION, '', ...costSection(result.cost), '']) console.log(line);
   console.log(`Тег выпуска: ${result.tag} — отправьте его: git push origin ${result.tag}${retagging ? ' --force' : ''}`);
   console.log('Выпуск ещё не закрыт: отметьте завершающий шаг командой release finish --note "<чем выполнен>".');
 }

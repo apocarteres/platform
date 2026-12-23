@@ -10,10 +10,7 @@ const run = promisify(execFile);
 export const CHANGES_FILE = 'changes.json';
 
 // REQ-PUBLISHING-015
-export const DECLARED_SECTION = '## Несовместимые изменения';
-
-// REQ-PUBLISHING-004, REQ-PUBLISHING-015
-export const SEES_MORE_SECTION = '## Проверка видит больше';
+export const COST_SECTION = '## Цена обновления';
 
 // REQ-PUBLISHING-015, REQ-STORE-020
 export const DECLARED_FILE = 'packages/project-conventions/declared-changes.json';
@@ -119,21 +116,6 @@ export function addedLines(changes) {
 }
 
 // REQ-PUBLISHING-015
-export function declaredIn(content, heading = DECLARED_SECTION) {
-  if (content === null || content === undefined) return [];
-  const lines = content.split('\n');
-  const start = lines.findIndex((line) => line.trim() === heading);
-  if (start === -1) return [];
-  const found = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith('## ')) break;
-    const item = /^- (.+)$/.exec(line.trim());
-    if (item !== null) found.push(item[1]);
-  }
-  return found;
-}
-
-// REQ-PUBLISHING-015
 export function declaredProblems(versions) {
   const problems = [];
   for (const [version, entry] of Object.entries(versions)) {
@@ -164,10 +146,9 @@ export async function declaredVersions(root) {
 }
 
 // REQ-PUBLISHING-015
-function declaredFor(versions, version, content) {
-  const entry = versions[version] ?? {};
-  const merged = (lines, heading) => [...new Set([...(lines ?? []), ...declaredIn(content, heading)])];
-  return { declared: merged(entry.breaking, DECLARED_SECTION), seesMore: merged(entry.seesMore, SEES_MORE_SECTION) };
+function declaredFor(versions, version) {
+  const { breaking = [], seesMore = [] } = versions[version] ?? {};
+  return { declared: breaking, seesMore };
 }
 
 // REQ-PUBLISHING-015
@@ -229,16 +210,6 @@ export async function releaseTags(root) {
     .sort((one, other) => compareVersions(versionOf(one), versionOf(other)));
 }
 
-// REQ-PUBLISHING-015
-async function releaseDocument(root, tag) {
-  const [major, minor, patch] = versionOf(tag);
-  try {
-    return await readFile(`${root}/docs/releases/RELEASE-${major}-${minor}-${patch}.md`, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
 // CORE-OPS-130
 const SURFACES_AT_ONCE = 8;
 
@@ -262,7 +233,7 @@ export async function changesHistory(root, { since = 'v1.0.0', until = null } = 
     const after = surfaces.get(tag);
     if (before !== null) {
       const changes = changesBetween(before, after);
-      const { declared, seesMore } = declaredFor(versions, tag.slice(1), await releaseDocument(root, tag));
+      const { declared, seesMore } = declaredFor(versions, tag.slice(1));
       history.push({ version: tag.slice(1), changes, declared, seesMore, breaking: breakingReasons(changes, declared) });
     }
     before = after;
@@ -277,11 +248,11 @@ export async function packagedHistory(repository, packageRoot) {
 }
 
 // REQ-PUBLISHING-015
-export async function upgradeCost(root, { from, version, content = null }) {
+export async function upgradeCost(root, { from, version, at = 'HEAD' }) {
   if (from === null) return null;
-  const changes = changesBetween(await surfaceAt(root, from), await surfaceAt(root, 'HEAD'));
+  const changes = changesBetween(await surfaceAt(root, from), await surfaceAt(root, at));
   const versions = await declaredVersions(root);
-  const { declared, seesMore } = declaredFor(versions, version, content);
+  const { declared, seesMore } = declaredFor(versions, version);
   const misplaced = Object.keys(versions).filter((one) => one !== version && compareVersions(versionOf(`v${one}`), versionOf(from)) > 0);
   return { changes, declared, seesMore, misplaced, breaking: breakingReasons(changes, declared) };
 }

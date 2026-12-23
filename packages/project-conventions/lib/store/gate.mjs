@@ -3,7 +3,7 @@ import { loadObligations, overdueObligations } from '../release/obligations.mjs'
 import { attested, receiptFor } from '../release/receipt.mjs';
 import { commitsInRange, revertCommit, ticketsOf } from '../release/commits.mjs';
 import { majorProblem, misplacedProblem, upgradeCost } from '../release/changes.mjs';
-import { BY_HAND, fullRunProblem } from '../release/full-run.mjs';
+import { fullRunProblem } from '../release/full-run.mjs';
 import { commitHolds } from '../release/commit-holds.mjs';
 import { documentsSinceTheReceipt, withoutOlderThan } from '../release/cycle.mjs';
 import { findExpandDebts } from '../migrations.mjs';
@@ -100,6 +100,12 @@ async function commitProblems(root, { config, store, client, commits: range, com
   });
 }
 
+// REQ-PUBLISHING-015
+export async function releaseCost(root, { scheme, tag, from, isCore, at }) {
+  if (!isCore || scheme !== 'semver') return null;
+  return upgradeCost(root, { from, version: tag.replace(/^v/, ''), at });
+}
+
 // REQ-RELEASE-001, REQ-STORE-008, REQ-STORE-010, REQ-STORE-027
 export async function storeStanding(root, { config, store, client, scheme, retagging = false, freezing = false }) {
   const open = await client.openRelease();
@@ -147,13 +153,10 @@ export async function storeStanding(root, { config, store, client, scheme, retag
       + ` либо командой release satisfy ${entry.obligation.id} --ticket <ID>; перенести просроченное нельзя`);
   }
   // REQ-PUBLISHING-004, REQ-PUBLISHING-015, REQ-DEPS-010
-  if (isCore && scheme === 'semver') {
-    const version = tag.replace(/^v/, '');
-    const cost = await upgradeCost(root, { from, version });
-    problems.push(...[
-      majorProblem(cost, { from, tag }), misplacedProblem(cost, { from, tag }), fullRunProblem(cost, obligations, version, BY_HAND),
-    ].filter((one) => one !== null));
-  }
+  const cost = await releaseCost(root, { scheme, tag, from, isCore });
+  problems.push(...[
+    majorProblem(cost, { from, tag }), misplacedProblem(cost, { from, tag }), fullRunProblem(cost, obligations, tag.replace(/^v/, '')),
+  ].filter((one) => one !== null));
   // REQ-DEPLOYMENT-027
   problems.push(...(await findExpandDebts(root, config)).problems);
   // REQ-RELEASE-047, REQ-STORE-013
@@ -171,6 +174,6 @@ export async function storeStanding(root, { config, store, client, scheme, retag
   }
   problems.push(...await commitProblems(root, { config, store, client, commits, composition, release }));
   return {
-    problems, reminders: questions.reminders, release, open, working, documents, composition, merged, tag, state, obligations, isCore,
+    problems, reminders: questions.reminders, release, open, working, documents, composition, merged, tag, state, obligations, isCore, cost,
   };
 }

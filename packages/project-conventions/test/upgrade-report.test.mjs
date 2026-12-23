@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { RULES } from '../lib/rules.mjs';
 import {
-  DECLARED_FILE, SEES_MORE_SECTION, breakingReasons, changesBetween, changesHistory, costSection, declaredIn, declaredProblems, declaredVersions,
+  DECLARED_FILE, breakingReasons, changesBetween, changesHistory, costSection, declaredProblems, declaredVersions,
   majorProblem, misplacedProblem, packagedHistory, reportLines, upgradeCost,
 } from '../lib/release/changes.mjs';
 import { SURFACE_CACHE, commandsOf, contractOf, rulesOf, surfaceAt } from '../lib/release/surface.mjs';
@@ -47,14 +47,11 @@ test('новое правило-директива, снятая команда,
 });
 
 // REQ-PUBLISHING-015
-test('объявленная несовместимость читается из раздела документа выпуска', () => {
-  const document = '# Выпуск\n\n## Несовместимые изменения\n\n- среда prod отвергается\n- порт отказывает\n\nПояснение.\n\n## Результат\n\n- не отсюда\n';
-  assert.deepEqual(declaredIn(document), ['среда prod отвергается', 'порт отказывает']);
-  assert.deepEqual(declaredIn('# Выпуск\n\n## Результат\n'), []);
-  assert.deepEqual(declaredIn(null), []);
-
-  const reasons = breakingReasons(changesBetween(EMPTY, EMPTY), declaredIn(document));
-  assert.deepEqual(reasons, ['среда prod отвергается', 'порт отказывает'], 'объявленное считается наравне с найденным');
+test('объявленная несовместимость считается наравне с найденной', () => {
+  const after = surface({ rules: [{ id: 'wiring', level: 'директива' }] });
+  const reasons = breakingReasons(changesBetween(EMPTY, after), ['среда prod отвергается', 'порт отказывает']);
+  assert.equal(reasons.length, 3, reasons.join('\n'));
+  assert.deepEqual(reasons.slice(1), ['среда prod отвергается', 'порт отказывает']);
 });
 
 // REQ-PUBLISHING-004
@@ -228,7 +225,7 @@ test('история в архиве версии кончается этой в
 });
 
 // REQ-PUBLISHING-015, REQ-STORE-020
-test('объявленное автором берётся из файла данных и без документов выпусков; документ выпуска его дополняет', async () => {
+test('объявленное автором берётся только из файла данных: раздел документа выпуска объявлением не считается', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'core-history-'));
   const git = (...args) => execFileSync('git', ['-C', root, ...args], { env: environmentWithoutGit(), stdio: 'pipe' });
   const declare = (versions) => writeFile(path.join(root, DECLARED_FILE), JSON.stringify({ versions }));
@@ -247,10 +244,10 @@ test('объявленное автором берётся из файла да�
     assert.deepEqual(history.map((entry) => entry.breaking), [['ответ 200 стал 204'], []]);
     assert.deepEqual(history.map((entry) => entry.seesMore), [[], ['стрелка в теге']]);
 
-    const document = '## Несовместимые изменения\n\n- ещё не вышло\n- снят адрес\n';
+    await mkdir(path.join(root, 'docs/releases'), { recursive: true });
+    await writeFile(path.join(root, 'docs/releases/RELEASE-1-2-0.md'), '# Выпуск\n\n## Несовместимые изменения\n\n- снят адрес\n');
+    assert.deepEqual(await changesHistory(root), history);
     assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0' })).breaking, ['ещё не вышло']);
-    assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0', content: document })).declared,
-      ['ещё не вышло', 'снят адрес'], 'названное в обоих местах не двоится');
 
     const cost = (version) => upgradeCost(root, { from: 'v1.2.0', version });
     assert.equal(misplacedProblem(await cost('1.3.0'), { from: 'v1.2.0', tag: 'v1.3.0' }), null, 'записи вышедших версий не мешают');
@@ -273,13 +270,9 @@ test('файл объявленного ядром читается и несё�
 
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015
 test('исправление проверки объявляется «видит больше», несовместимостью не считается, но в отчёте видно', () => {
-  const document = '# Выпуск\n\n## Проверка видит больше\n\n- правило больше не обрывает тег на стрелке\n\n## Результат\n';
-  const seesMore = declaredIn(document, SEES_MORE_SECTION);
-  assert.deepEqual(seesMore, ['правило больше не обрывает тег на стрелке']);
-  assert.deepEqual(declaredIn(document), [], 'это не объявленная несовместимость');
-
+  const seesMore = ['правило больше не обрывает тег на стрелке'];
   const nothing = changesBetween(EMPTY, EMPTY);
-  assert.deepEqual(breakingReasons(nothing, declaredIn(document)), [], 'младшая версия допустима');
+  assert.deepEqual(breakingReasons(nothing), [], 'младшая версия допустима');
 
   const section = costSection(nothing, [], seesMore);
   assert.match(section[0], /^Несовместимого нет: требования и объявленное поведение не менялись, но проверка видит больше/);

@@ -2,6 +2,8 @@ import { releaseTag, shipsResult, ticketId, withdrawn } from '../release/documen
 import { loadObligations, overdueObligations } from '../release/obligations.mjs';
 import { attested, receiptFor } from '../release/receipt.mjs';
 import { commitsInRange, revertCommit, ticketsOf } from '../release/commits.mjs';
+import { majorProblem, upgradeCost } from '../release/changes.mjs';
+import { BY_HAND, fullRunProblem } from '../release/full-run.mjs';
 import { commitHolds } from '../release/commit-holds.mjs';
 import { documentsSinceTheReceipt, withoutOlderThan } from '../release/cycle.mjs';
 import { findExpandDebts } from '../migrations.mjs';
@@ -109,7 +111,8 @@ export async function storeStanding(root, { config, store, client, scheme, retag
   const referenced = working.referenced.map(asDocument);
   const release = open.release;
   const tag = releaseTag(release.id, scheme);
-  const commits = await commitsInRange(root, await previousTag(root, scheme, tag));
+  const from = await previousTag(root, scheme, tag);
+  const commits = await commitsInRange(root, from);
   const baseline = config.commitRuleSince ?? null;
   const merged = mergedNames(baseline === null ? commits : await withoutOlderThan(root, commits, baseline), store);
   const dropped = new Set((release.dropped ?? []).map((row) => row.ticket));
@@ -142,6 +145,12 @@ export async function storeStanding(root, { config, store, client, scheme, retag
     problems.push(`Обязательство ${entry.obligation.id} просрочено: срок ${entry.obligation.dueReleases} выпуск(ов),`
       + ` прошло ${entry.state.elapsed}. Закрывается задачей с полем obligation: ${entry.obligation.id}`
       + ` либо командой release satisfy ${entry.obligation.id} --ticket <ID>; перенести просроченное нельзя`);
+  }
+  // REQ-PUBLISHING-004, REQ-PUBLISHING-015, REQ-DEPS-010
+  if (isCore && scheme === 'semver') {
+    const version = tag.replace(/^v/, '');
+    const cost = await upgradeCost(root, { from, version });
+    problems.push(...[majorProblem(cost, { from, tag }), fullRunProblem(cost, obligations, version, BY_HAND)].filter((one) => one !== null));
   }
   // REQ-DEPLOYMENT-027
   problems.push(...(await findExpandDebts(root, config)).problems);

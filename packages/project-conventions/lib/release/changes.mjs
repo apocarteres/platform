@@ -15,6 +15,9 @@ export const DECLARED_SECTION = '## Несовместимые изменени�
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015
 export const SEES_MORE_SECTION = '## Проверка видит больше';
 
+// REQ-PUBLISHING-015, REQ-STORE-020
+export const DECLARED_FILE = 'packages/project-conventions/declared-changes.json';
+
 // REQ-PUBLISHING-015
 function difference(before, after, key = (one) => one) {
   const had = new Set(before.map(key));
@@ -131,6 +134,43 @@ export function declaredIn(content, heading = DECLARED_SECTION) {
 }
 
 // REQ-PUBLISHING-015
+export function declaredProblems(versions) {
+  const problems = [];
+  for (const [version, entry] of Object.entries(versions)) {
+    if (versionOf(`v${version}`) === null) problems.push(`${version}: номер версии — X.Y.Z`);
+    for (const [key, lines] of Object.entries(entry)) {
+      if (!['breaking', 'seesMore'].includes(key)) problems.push(`${version}: неизвестный ключ ${key}; ключи — breaking, seesMore`);
+      else if (!Array.isArray(lines) || lines.some((line) => typeof line !== 'string' || line.trim() === '')) {
+        problems.push(`${version}: ${key} — перечень непустых строк`);
+      }
+    }
+  }
+  return problems;
+}
+
+// REQ-PUBLISHING-015, REQ-STORE-020
+export async function declaredVersions(root) {
+  let content;
+  try {
+    content = await readFile(`${root}/${DECLARED_FILE}`, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+  const versions = JSON.parse(content).versions ?? {};
+  const problems = declaredProblems(versions);
+  if (problems.length > 0) throw new Error(`${DECLARED_FILE} не принят:\n- ${problems.join('\n- ')}`);
+  return versions;
+}
+
+// REQ-PUBLISHING-015
+function declaredFor(versions, version, content) {
+  const entry = versions[version] ?? {};
+  const merged = (lines, heading) => [...new Set([...(lines ?? []), ...declaredIn(content, heading)])];
+  return { declared: merged(entry.breaking, DECLARED_SECTION), seesMore: merged(entry.seesMore, SEES_MORE_SECTION) };
+}
+
+// REQ-PUBLISHING-015
 export function costSection(changes, declared = [], seesMore = []) {
   const breaking = breakingReasons(changes, declared);
   const obliging = obligingLines(changes);
@@ -216,14 +256,13 @@ export async function changesHistory(root, { since = 'v1.0.0', until = null } = 
       surfaces.set(tag, await surfaceAt(root, tag));
     }
   }));
+  const versions = await declaredVersions(root);
   let before = null;
   for (const tag of tags) {
     const after = surfaces.get(tag);
     if (before !== null) {
       const changes = changesBetween(before, after);
-      const document = await releaseDocument(root, tag);
-      const declared = declaredIn(document);
-      const seesMore = declaredIn(document, SEES_MORE_SECTION);
+      const { declared, seesMore } = declaredFor(versions, tag.slice(1), await releaseDocument(root, tag));
       history.push({ version: tag.slice(1), changes, declared, seesMore, breaking: breakingReasons(changes, declared) });
     }
     before = after;
@@ -238,11 +277,11 @@ export async function packagedHistory(repository, packageRoot) {
 }
 
 // REQ-PUBLISHING-015
-export async function upgradeCost(root, { from, content }) {
+export async function upgradeCost(root, { from, version, content = null }) {
   if (from === null) return null;
   const changes = changesBetween(await surfaceAt(root, from), await surfaceAt(root, 'HEAD'));
-  const declared = declaredIn(content);
-  return { changes, declared, seesMore: declaredIn(content, SEES_MORE_SECTION), breaking: breakingReasons(changes, declared) };
+  const { declared, seesMore } = declaredFor(await declaredVersions(root), version, content);
+  return { changes, declared, seesMore, breaking: breakingReasons(changes, declared) };
 }
 
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015

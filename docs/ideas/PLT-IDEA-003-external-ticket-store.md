@@ -1,5 +1,5 @@
 ---
-id: CORE-IDEA-003
+id: PLT-IDEA-003
 type: idea
 status: accepted
 scope: process, release, tickets

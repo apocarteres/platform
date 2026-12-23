@@ -13,12 +13,12 @@ comment on a closed issue; open a new one that links to it
 (`REQ-ADOPTION-025`).
 
 **Changes.** The core is developed through its own release cycle: tickets in
-`docs/tickets`, requirements in `docs/requirements`, a test written before the
-change, and the full `mise run verify` before a release tag. Please start with
-an issue before a pull request, so the change gets a ticket and a requirement.
-A pull request carries its ticket: the ticket file is added in the same pull
-request, and every commit starts with its ID; see
-[working through pull requests](docs/runbooks/pull-requests.md).
+the maintainers' tracker, requirements in `docs/requirements`, a test written
+before the change, and the full `mise run verify` before a release tag. Please
+start with an issue before a pull request, so the change gets a ticket and a
+requirement: the answer in the issue names the ticket, for example `PLT-12`.
+Every commit of the pull request starts with that number. The repository holds
+no ticket files, and a pull request does not add any.
 Documentation is written in Russian; names of technologies, identifiers and
 commands stay in English.
 
@@ -36,12 +36,12 @@ issues по шаблону «Заявка потребителя ядра». В 
 комментируйте: заведите новую со ссылкой на исходную (`REQ-ADOPTION-025`).
 
 **Изменения.** Ядро развивается своим циклом выпуска: задачи — в
-`docs/tickets`, требования — в `docs/requirements`, тест пишется до
+трекере ядра, требования — в `docs/requirements`, тест пишется до
 изменения, полный `mise run verify` проходит до тега выпуска. Перед
-pull request заведите заявку: изменение получит задачу и требование.
-Pull request несёт свою задачу: файл задачи добавляется в том же PR, и
-каждый коммит начинается с её идентификатора, см.
-[работу через pull request](docs/runbooks/pull-requests.md).
+pull request заведите заявку: изменение получит задачу и требование, а
+ответ на заявку назовёт номер задачи, например `PLT-12`. С него начинается
+каждый коммит pull request. Файлов задач в репозитории нет, и pull request
+их не добавляет.
 Документация пишется на русском; названия технологий, идентификаторы и
 команды остаются английскими.
 

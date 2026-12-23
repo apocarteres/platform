@@ -1,5 +1,5 @@
 ---
-id: CORE-IDEA-002
+id: PLT-IDEA-002
 type: idea
 status: open
 scope: quality, testing, process

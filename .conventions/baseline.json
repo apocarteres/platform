@@ -13,7 +13,9 @@
     "document-naming": {},
     "environment-config": {},
     "file-size": {},
+    "mail": {},
     "migration-labels": {},
+    "migration-tool": {},
     "modal-actions": {},
     "modal-backdrop": {},
     "modal-escape": {},
@@ -28,21 +30,9 @@
     },
     "rust-exemptions": {},
     "static-analysis": {},
+    "telemetry": {},
     "terms-alias": {
-      "docs/requirements/naming.md": 1,
-      "docs/tickets/closed/CORE-DOC-003-clanlog-ticket-format-migration.md": 3,
-      "docs/tickets/closed/CORE-DOC-006-document-naming-scheme.md": 2,
-      "docs/tickets/closed/CORE-DOC-008-single-file-feature-plans.md": 1,
-      "docs/tickets/closed/CORE-OPS-002-code-comments-rule.md": 12,
-      "docs/tickets/closed/CORE-OPS-003-conventions-package.md": 6,
-      "docs/tickets/closed/CORE-OPS-006-four-checks-from-a-second-consumer.md": 6,
-      "docs/tickets/closed/CORE-OPS-014-size-rule-knew-only-java-and-js-tests.md": 1,
-      "docs/tickets/closed/CORE-OPS-018-migration-kept-areas-outside-the-list.md": 2,
-      "docs/tickets/closed/CORE-OPS-020-dependency-rule-fired-outside-its-scope.md": 1,
-      "docs/tickets/closed/CORE-OPS-027-obligation-ticket-name-fails-naming.md": 1,
-      "docs/tickets/closed/CORE-OPS-028-core-adopts-its-ticket-prefix.md": 1,
-      "docs/tickets/closed/CORE-QUAL-002-monotonic-timer-counted-as-a-clock.md": 2,
-      "docs/tickets/closed/CORE-QUAL-003-clock-hidden-in-a-template-string.md": 1
+      "docs/requirements/naming.md": 1
     },
     "terms-preferred": {},
     "wiring-conditions": {}

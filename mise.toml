@@ -13,12 +13,8 @@ depends = ["conventions-test"]
 run = "node packages/project-conventions/bin/conventions.mjs docs-check"
 
 [tasks.tickets-index]
-description = "Собрать сводки задач из метаданных"
+description = "Собрать сводку идей"
 run = "node packages/project-conventions/bin/conventions.mjs tickets-index"
-
-[tasks.releases-index]
-description = "Собрать каталог выпусков"
-run = "node packages/project-conventions/bin/conventions.mjs releases-index"
 
 [tasks.conventions-check]
 description = "Проверить правила проекта: комментарии и блок правил в AGENTS.md"
@@ -143,7 +139,7 @@ run = [
 ]
 
 [tasks.release-open]
-description = "Открыть выпуск: номер и перечень задач. Пример: mise run release-open 1.2.0 CORE-OPS-023,CORE-OPS-024"
+description = "Открыть выпуск: номер и перечень задач. Пример: mise run release-open 1.2.0 PLT-12,PLT-14"
 usage = """
 arg "<version>" help="Номер выпуска"
 arg "<tickets>" help="Задачи в состав, через запятую"

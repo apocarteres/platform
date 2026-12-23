@@ -59,7 +59,8 @@ same tree; a commit that changes only documentation carries the receipt over.
 
 ## Release cycle
 
-A release is a document in `docs/releases` and a tag (`REQ-RELEASE`).
+A release is a document in `docs/releases`, or a record in an external ticket
+store, and a tag (`REQ-RELEASE`).
 `conventions release open` starts it with the tickets it will ship;
 `conventions release close` closes it only with a receipt for the released
 commit, with every commit since the previous release attributed to a ticket,
@@ -89,6 +90,11 @@ problem, what confirms it, the consequences of doing nothing, what is
 required and how it is accepted. A hypothesis is marked as one. Commit
 messages start with a ticket ID, and indexes of tickets and releases are
 generated, not written by hand.
+
+A project can keep tickets and releases in an external store instead of files:
+any tracker that implements the core's HTTP contract (`REQ-STORE`). The
+commands stay the same, and the repository then holds no ticket or release
+files. The core itself works this way.
 
 ## Stack
 

@@ -1,5 +1,5 @@
 ---
-id: CORE-IDEA-001
+id: PLT-IDEA-001
 type: idea
 status: accepted
 scope: backend, frontend, api

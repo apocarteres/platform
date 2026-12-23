@@ -9,7 +9,7 @@ import { nextReleaseId, openRelease, releaseTag, ticketId, unassignedDoneTickets
 import { findObligationDebts, obligationState, overdueObligations, pendingObligations } from '../lib/release/obligations.mjs';
 import { accountCommit, adoptCycle, cancelRelease, closability, closeRelease, commitsWithoutATicket, dropFromComposition, finishRelease, openNext, satisfyObligation } from '../lib/release/cycle.mjs';
 import { writeReceipt } from '../lib/release/receipt.mjs';
-import { environmentWithoutGit, headCommit, workingTreeClean } from '../lib/release/git.mjs';
+import { createTag, environmentWithoutGit, headCommit, moveTag, workingTreeClean } from '../lib/release/git.mjs';
 import { refreshCompositionLinks } from '../lib/docs/releases-index.mjs';
 import { checkDocumentation } from '../lib/docs/check-docs.mjs';
 
@@ -454,6 +454,39 @@ test('команды выпуска действуют на переданный
       else process.env.GIT_DIR = inherited;
     }
   } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(foreign, { recursive: true, force: true });
+  }
+});
+
+// REQ-RELEASE-005
+test('автор тега — тот, кто выпускает: имя и почта из окружения доходят до тега, каталог Git из окружения — нет', async () => {
+  const root = await project();
+  const foreign = await project();
+  const names = ['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_DIR'];
+  const inherited = names.map((name) => [name, process.env[name]]);
+  const tagger = async (tag) => (await git('-C', root, 'tag', '--list', '--format=%(taggername) %(taggeremail)', tag)).stdout.trim();
+  try {
+    const commit = await commitAll(root);
+    await commitAll(foreign);
+    for (const name of names) delete process.env[name];
+    await createTag(root, 'v1.0.0', commit, 'Выпуск');
+    const { stdout: own } = await git('-C', root, 'log', '-1', '--format=%cn <%ce>');
+    assert.equal(await tagger('v1.0.0'), own.trim(), 'без переменных автор берётся из настройки Git');
+
+    process.env.GIT_COMMITTER_NAME = 'Выпускающий';
+    process.env.GIT_COMMITTER_EMAIL = 'releaser@example.test';
+    process.env.GIT_DIR = path.join(foreign, '.git');
+    await createTag(root, 'v1.0.1', commit, 'Выпуск');
+    assert.equal(await tagger('v1.0.1'), 'Выпускающий <releaser@example.test>');
+    await moveTag(root, 'v1.0.0', commit, 'Выпуск');
+    assert.equal(await tagger('v1.0.0'), 'Выпускающий <releaser@example.test>');
+    assert.equal((await git('-C', foreign, 'tag', '--list')).stdout.trim(), '', 'тег ставится в переданном корне');
+  } finally {
+    for (const [name, value] of inherited) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     await rm(root, { recursive: true, force: true });
     await rm(foreign, { recursive: true, force: true });
   }

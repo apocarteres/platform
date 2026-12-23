@@ -115,13 +115,16 @@ export function addedLines(changes) {
   ];
 }
 
+// REQ-PUBLISHING-005, REQ-PUBLISHING-015
+const DECLARED_KEYS = ['breaking', 'seesMore', 'migration'];
+
 // REQ-PUBLISHING-015
 export function declaredProblems(versions) {
   const problems = [];
   for (const [version, entry] of Object.entries(versions)) {
     if (versionOf(`v${version}`) === null) problems.push(`${version}: номер версии — X.Y.Z`);
     for (const [key, lines] of Object.entries(entry)) {
-      if (!['breaking', 'seesMore'].includes(key)) problems.push(`${version}: неизвестный ключ ${key}; ключи — breaking, seesMore`);
+      if (!DECLARED_KEYS.includes(key)) problems.push(`${version}: неизвестный ключ ${key}; ключи — ${DECLARED_KEYS.join(', ')}`);
       else if (!Array.isArray(lines) || lines.some((line) => typeof line !== 'string' || line.trim() === '')) {
         problems.push(`${version}: ${key} — перечень непустых строк`);
       }
@@ -147,22 +150,26 @@ export async function declaredVersions(root) {
 
 // REQ-PUBLISHING-015
 function declaredFor(versions, version) {
-  const { breaking = [], seesMore = [] } = versions[version] ?? {};
-  return { declared: breaking, seesMore };
+  const { breaking = [], seesMore = [], migration = [] } = versions[version] ?? {};
+  return { declared: breaking, seesMore, migration };
 }
 
 // REQ-PUBLISHING-015
-export function costSection(changes, declared = [], seesMore = []) {
+export function costSection({ changes, declared = [], seesMore = [], migration = [] }) {
   const breaking = breakingReasons(changes, declared);
   const obliging = obligingLines(changes);
   const added = addedLines(changes);
   const lines = [];
   // REQ-PUBLISHING-004
-  const quiet = seesMore.length === 0
+  const calm = seesMore.length === 0
     ? 'Несовместимого нет: обновление не делает check красным и не меняет объявленного поведения.'
     : 'Несовместимого нет: требования и объявленное поведение не менялись, но проверка видит больше — см. ниже.';
+  // REQ-PUBLISHING-005
+  const quiet = migration.length === 0 ? calm : 'Несовместимое не объявлено, но переход описан — см. миграцию.';
   lines.push(breaking.length === 0 ? quiet : `Несовместимо (${breaking.length}) — версия обязана быть старшей:`);
   lines.push(...breaking.map((line) => `- ${line}`));
+  // REQ-PUBLISHING-005
+  if (migration.length > 0) lines.push('', 'Миграция:', ...migration.map((line) => `- ${line}`));
   if (seesMore.length > 0) {
     lines.push('', `Проверка видит больше (${seesMore.length}) — нарушение, прежде невидимое, может найтись:`,
       ...seesMore.map((line) => `- ${line}`));
@@ -233,8 +240,8 @@ export async function changesHistory(root, { since = 'v1.0.0', until = null } = 
     const after = surfaces.get(tag);
     if (before !== null) {
       const changes = changesBetween(before, after);
-      const { declared, seesMore } = declaredFor(versions, tag.slice(1));
-      history.push({ version: tag.slice(1), changes, declared, seesMore, breaking: breakingReasons(changes, declared) });
+      const { declared, seesMore, migration } = declaredFor(versions, tag.slice(1));
+      history.push({ version: tag.slice(1), changes, declared, seesMore, migration, breaking: breakingReasons(changes, declared) });
     }
     before = after;
   }
@@ -252,9 +259,9 @@ export async function upgradeCost(root, { from, version, at = 'HEAD' }) {
   if (from === null) return null;
   const changes = changesBetween(await surfaceAt(root, from), await surfaceAt(root, at));
   const versions = await declaredVersions(root);
-  const { declared, seesMore } = declaredFor(versions, version);
+  const { declared, seesMore, migration } = declaredFor(versions, version);
   const misplaced = Object.keys(versions).filter((one) => one !== version && compareVersions(versionOf(`v${one}`), versionOf(from)) > 0);
-  return { changes, declared, seesMore, misplaced, breaking: breakingReasons(changes, declared) };
+  return { changes, declared, seesMore, migration, misplaced, breaking: breakingReasons(changes, declared) };
 }
 
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015
@@ -274,6 +281,16 @@ export function majorProblem(cost, { from, tag }) {
   return `Выпуск ${tag} несовместим (${cost.breaking.length}): ${cost.breaking.join('; ')}.`
     + ` Несовместимое выходит старшей версией (REQ-PUBLISHING-004): release cancel --reason "<причина>",`
     + ` затем release open --version ${was[0] + 1}.0.0 — задачи состава освободятся сами (REQ-RELEASE-044)`;
+}
+
+// REQ-PUBLISHING-005
+export function migrationProblem(cost, { from, tag }) {
+  if (cost === null || cost.migration.length > 0 || majorProblem(cost, { from, tag }) !== null) return null;
+  const version = tag.replace(/^v/, '');
+  if (cost.breaking.length === 0 && versionOf(tag)[0] === versionOf(from)[0]) return null;
+  return `У выпуска ${tag} нет описания миграции: старшая версия без него не выходит (REQ-PUBLISHING-005).`
+    + ` Запишите шаги потребителя в ${DECLARED_FILE} под номером ${version} перечнем migration —`
+    + ' их печатает conventions upgrade-report — и зафиксируйте файл до записи расписки: он лежит в дереве кода';
 }
 
 // REQ-PUBLISHING-015
@@ -300,8 +317,13 @@ export function reportLines(history, { from, to = null }) {
   if (sharper.length > 0) {
     lines.push(`Проверка видит больше в ${sharper.length} выпуск(ах): ${sharper.map((entry) => entry.version).join(', ')}.`);
   }
+  // REQ-PUBLISHING-005
+  const described = taken.filter((entry) => (entry.migration ?? []).length > 0);
+  if (described.length > 0) {
+    lines.push(`Миграция описана в ${described.length} выпуск(ах): ${described.map((entry) => entry.version).join(', ')}.`);
+  }
   for (const entry of taken) {
-    const section = costSection(entry.changes, entry.declared, entry.seesMore ?? []);
+    const section = costSection(entry);
     const shown = entry.breaking.length === 0 ? section.slice(1).filter((line, index) => index > 0 || line !== '') : section;
     if (shown.length === 0) continue;
     lines.push('', entry.version, ...shown.map((line) => (line === '' ? '' : `  ${line}`)));

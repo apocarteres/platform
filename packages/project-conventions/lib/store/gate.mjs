@@ -2,7 +2,7 @@ import { releaseTag, shipsResult, ticketId, withdrawn } from '../release/documen
 import { loadObligations, overdueObligations } from '../release/obligations.mjs';
 import { attested, receiptFor } from '../release/receipt.mjs';
 import { commitsInRange, revertCommit, ticketsOf } from '../release/commits.mjs';
-import { majorProblem, misplacedProblem, upgradeCost } from '../release/changes.mjs';
+import { majorProblem, migrationProblem, misplacedProblem, upgradeCost } from '../release/changes.mjs';
 import { fullRunProblem } from '../release/full-run.mjs';
 import { commitHolds } from '../release/commit-holds.mjs';
 import { documentsSinceTheReceipt, withoutOlderThan } from '../release/cycle.mjs';
@@ -152,10 +152,11 @@ export async function storeStanding(root, { config, store, client, scheme, retag
       + ` прошло ${entry.state.elapsed}. Закрывается задачей с полем obligation: ${entry.obligation.id}`
       + ` либо командой release satisfy ${entry.obligation.id} --ticket <ID>; перенести просроченное нельзя`);
   }
-  // REQ-PUBLISHING-004, REQ-PUBLISHING-015, REQ-DEPS-010
+  // REQ-PUBLISHING-004, REQ-PUBLISHING-005, REQ-PUBLISHING-015, REQ-DEPS-010
   const cost = await releaseCost(root, { scheme, tag, from, isCore });
   problems.push(...[
-    majorProblem(cost, { from, tag }), misplacedProblem(cost, { from, tag }), fullRunProblem(cost, obligations, tag.replace(/^v/, '')),
+    majorProblem(cost, { from, tag }), misplacedProblem(cost, { from, tag }), migrationProblem(cost, { from, tag }),
+    fullRunProblem(cost, obligations, tag.replace(/^v/, '')),
   ].filter((one) => one !== null));
   // REQ-DEPLOYMENT-027
   problems.push(...(await findExpandDebts(root, config)).problems);

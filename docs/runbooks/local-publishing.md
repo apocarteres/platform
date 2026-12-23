@@ -29,9 +29,17 @@ Java-артефакты после этого доступны из локаль
 
 ## Смена версии ядра у потребителя
 
-1. Записать новый тег в `.platform-version`.
-2. Выполнить `mise run platform-install`.
-3. Прогнать проверки потребителя и зафиксировать изменение `package-lock.json` вместе с `.platform-version`.
+1. Узнать цену обновления и шаги миграции (`REQ-ADOPTION-023`). Отчёт печатает новая версия ядра, поэтому он запускается из её клона, а не из установленного пакета:
+
+   ```bash
+   git -C <клон ядра> fetch --tags && git -C <клон ядра> checkout <новый тег>
+   npm ci --prefix <клон ядра>/packages/project-conventions
+   node <клон ядра>/packages/project-conventions/bin/conventions.mjs upgrade-report --from <текущая версия>
+   ```
+
+2. Записать новый тег в `.platform-version`.
+3. Выполнить `mise run platform-install`.
+4. Прогнать проверки потребителя и зафиксировать изменение `package-lock.json` вместе с `.platform-version`.
 
 ## Ошибочный выпуск
 

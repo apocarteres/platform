@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { RULES } from '../lib/rules.mjs';
 import {
-  SEES_MORE_SECTION, breakingReasons, changesBetween, changesHistory, costSection, declaredIn, majorProblem, packagedHistory, reportLines,
+  DECLARED_FILE, SEES_MORE_SECTION, breakingReasons, changesBetween, changesHistory, costSection, declaredIn, declaredProblems, declaredVersions,
+  majorProblem, packagedHistory, reportLines, upgradeCost,
 } from '../lib/release/changes.mjs';
 import { SURFACE_CACHE, commandsOf, contractOf, rulesOf, surfaceAt } from '../lib/release/surface.mjs';
 import { environmentWithoutGit } from '../lib/release/git.mjs';
@@ -224,6 +225,45 @@ test('история в архиве версии кончается этой в
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// REQ-PUBLISHING-015, REQ-STORE-020
+test('объявленное автором берётся из файла данных и без документов выпусков; документ выпуска его дополняет', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'core-history-'));
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { env: environmentWithoutGit(), stdio: 'pipe' });
+  const declare = (versions) => writeFile(path.join(root, DECLARED_FILE), JSON.stringify({ versions }));
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'core@example.net');
+    git('config', 'user.name', 'Ядро');
+    const base = { rules: ['comments'], clauses: ['REQ-R-001'] };
+    await coreAt(root, { ...base, commands: ['check'], tag: 'v1.0.0' });
+    await coreAt(root, { ...base, commands: ['check', 'health'], tag: 'v1.1.0' });
+    await coreAt(root, { ...base, commands: ['check', 'health', 'store'], tag: 'v1.2.0' });
+    assert.deepEqual((await changesHistory(root)).map((entry) => entry.breaking), [[], []], 'без файла объявленного нет');
+
+    await declare({ '1.1.0': { breaking: ['ответ 200 стал 204'] }, '1.2.0': { seesMore: ['стрелка в теге'] }, '1.3.0': { breaking: ['ещё не вышло'] } });
+    const history = await changesHistory(root);
+    assert.deepEqual(history.map((entry) => entry.breaking), [['ответ 200 стал 204'], []]);
+    assert.deepEqual(history.map((entry) => entry.seesMore), [[], ['стрелка в теге']]);
+
+    const document = '## Несовместимые изменения\n\n- ещё не вышло\n- снят адрес\n';
+    assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0' })).breaking, ['ещё не вышло']);
+    assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0', content: document })).declared,
+      ['ещё не вышло', 'снят адрес'], 'названное в обоих местах не двоится');
+
+    await declare({ '1.1': { braking: ['опечатка'] } });
+    await assert.rejects(changesHistory(root), /1\.1: номер версии.*\n.*неизвестный ключ braking/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// REQ-PUBLISHING-015
+test('файл объявленного ядром читается и несёт прежние выпуски', async () => {
+  const versions = await declaredVersions(path.resolve(import.meta.dirname, '../../..'));
+  assert.equal(versions['1.43.0'].breaking.length > 0, true);
+  assert.deepEqual(declaredProblems({ '1.0.0': { breaking: [''] } }), ['1.0.0: breaking — перечень непустых строк']);
 });
 
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015

@@ -89,7 +89,7 @@ export async function closability(root, { scheme, retagging = false }) {
   // REQ-PUBLISHING-004, REQ-PUBLISHING-015
   const cost = release === null || !isCore || scheme !== 'semver'
     ? null
-    : await upgradeCost(root, { from: await previousReleaseTag(root, existing, scheme), content: release.content });
+    : await upgradeCost(root, { from: await previousReleaseTag(root, existing, scheme), version: tag.replace(/^v/, ''), content: release.content });
   const major = cost === null ? null : majorProblem(cost, { from: await previousReleaseTag(root, existing, scheme), tag });
   if (major !== null) problems.push(major);
   // REQ-DEPS-010

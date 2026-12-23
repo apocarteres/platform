@@ -346,6 +346,48 @@ test('шлагбаум закрытия: коммит без задачи, за�
   }
 });
 
+// REQ-PUBLISHING-004, REQ-DEPS-010
+test('выпуск ядра при внешнем хранилище: несовместимое младшей версией и смена компонентов без полного прогона держат закрытие', async () => {
+  const p = await project({ extra: { release: { scheme: 'semver' } } });
+  const put = async (file, content) => {
+    await mkdir(path.dirname(path.join(p.root, file)), { recursive: true });
+    await writeFile(path.join(p.root, file), content);
+  };
+  const pom = (version) => `<project><dependencyManagement><dependencies><dependency><groupId>tools.jackson</groupId>`
+    + `<artifactId>jackson-bom</artifactId><version>${version}</version></dependency></dependencies></dependencyManagement></project>\n`;
+  const catalogue = 'packages/project-conventions/obligations.json';
+  const context = () => ({ ...p.context(), scheme: 'semver' });
+  try {
+    p.store.add('SHOP-OPS-001', { status: 'done' });
+    await put(catalogue, JSON.stringify({ obligations: [] }));
+    await put('pom.xml', pom('3.1.5'));
+    await p.commit('SHOP-OPS-001 Ядро');
+    await p.git('tag', 'v1.0.0');
+    await put('pom.xml', pom('3.1.7'));
+    await put('packages/project-conventions/declared-changes.json', JSON.stringify({ versions: { '1.1.0': { breaking: ['ответ 200 стал 204'] } } }));
+    await p.commit('SHOP-OPS-001 Работа');
+    await p.attest();
+
+    await openRelease(p.root, context(), { version: '1.1.0', tickets: [] });
+    const held = await closeRelease(p.root, context());
+    assert.equal(held.closed, false);
+    assert.match(held.problems.join('\n'), /Выпуск v1\.1\.0 несовместим \(1\): ответ 200 стал 204/);
+    assert.match(held.problems.join('\n'), /обязательства full-run-1-1-0 в каталоге нет.*Допишите его в packages\/project-conventions\/obligations\.json/);
+    assert.equal(await tagCommit(p.root, 'v1.1.0'), null);
+
+    await p.store.operate('cancelRelease', { reason: 'несовместимое — старшей версией' });
+    await put('packages/project-conventions/declared-changes.json', JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'] } } }));
+    await put(catalogue, JSON.stringify({ obligations: [{ ...OBLIGATION, id: 'full-run-2-0-0', since: '2.0.0' }] }));
+    await p.commit('SHOP-OPS-001 Полный прогон');
+    await p.attest();
+    await openRelease(p.root, context(), { version: '2.0.0', tickets: [] });
+    const closed = await closeRelease(p.root, context());
+    assert.equal(closed.closed, true, JSON.stringify(closed.problems));
+  } finally {
+    await p.stop();
+  }
+});
+
 test('ни одна команда не запрашивает всю историю: запросы не растут с числом закрытых задач и выпусков', async () => {
   const sizes = [];
   for (const history of [0, 400]) {

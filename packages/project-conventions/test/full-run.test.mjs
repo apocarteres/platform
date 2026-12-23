@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import { changesBetween, costSection } from '../lib/release/changes.mjs';
+import { DECLARED_FILE, changesBetween, costSection } from '../lib/release/changes.mjs';
 import { componentsOf } from '../lib/release/surface.mjs';
 import { declareFullRun, fullRunId, fullRunObligation } from '../lib/release/full-run.mjs';
 import { catalogueProblems } from '../lib/release/obligations.mjs';
@@ -129,6 +129,12 @@ test('выпуск ядра со сменой версий без обязате
     const refusal = held.problems.find((problem) => problem.includes('full-run-1-0-1'));
     assert.ok(refusal !== undefined, held.problems.join('\n'));
     assert.match(refusal, /release full-run/);
+
+    const file = path.join(root, DECLARED_FILE);
+    await writeFile(file, JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'] } } }));
+    const misplaced = await closability(root, { scheme: 'semver' });
+    assert.ok(misplaced.problems.some((problem) => problem.includes('не под номером выпуска v1.0.1: 2.0.0')), misplaced.problems.join('\n'));
+    await rm(file);
 
     const declared = await declareFullRun(root, { scheme: 'semver' });
     assert.equal(declared.declared, true, JSON.stringify(declared.problems));

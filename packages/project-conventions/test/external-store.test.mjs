@@ -375,8 +375,14 @@ test('выпуск ядра при внешнем хранилище: несов
     assert.match(held.problems.join('\n'), /обязательства full-run-1-1-0 в каталоге нет.*Допишите его в packages\/project-conventions\/obligations\.json/);
     assert.equal(await tagCommit(p.root, 'v1.1.0'), null);
 
-    await p.store.operate('cancelRelease', { reason: 'несовместимое — старшей версией' });
     await put('packages/project-conventions/declared-changes.json', JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'] } } }));
+    await p.commit('SHOP-OPS-001 Объявленное под другим номером');
+    await p.attest();
+    const misplaced = await closeRelease(p.root, context());
+    assert.equal(misplaced.closed, false);
+    assert.match(misplaced.problems.join('\n'), /записи новее v1\.0\.0 не под номером выпуска v1\.1\.0: 2\.0\.0\./);
+
+    await p.store.operate('cancelRelease', { reason: 'несовместимое — старшей версией' });
     await put(catalogue, JSON.stringify({ obligations: [{ ...OBLIGATION, id: 'full-run-2-0-0', since: '2.0.0' }] }));
     await p.commit('SHOP-OPS-001 Полный прогон');
     await p.attest();

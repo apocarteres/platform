@@ -2,7 +2,7 @@ import { releaseTag, shipsResult, ticketId, withdrawn } from '../release/documen
 import { loadObligations, overdueObligations } from '../release/obligations.mjs';
 import { attested, receiptFor } from '../release/receipt.mjs';
 import { commitsInRange, revertCommit, ticketsOf } from '../release/commits.mjs';
-import { majorProblem, upgradeCost } from '../release/changes.mjs';
+import { majorProblem, misplacedProblem, upgradeCost } from '../release/changes.mjs';
 import { BY_HAND, fullRunProblem } from '../release/full-run.mjs';
 import { commitHolds } from '../release/commit-holds.mjs';
 import { documentsSinceTheReceipt, withoutOlderThan } from '../release/cycle.mjs';
@@ -150,7 +150,9 @@ export async function storeStanding(root, { config, store, client, scheme, retag
   if (isCore && scheme === 'semver') {
     const version = tag.replace(/^v/, '');
     const cost = await upgradeCost(root, { from, version });
-    problems.push(...[majorProblem(cost, { from, tag }), fullRunProblem(cost, obligations, version, BY_HAND)].filter((one) => one !== null));
+    problems.push(...[
+      majorProblem(cost, { from, tag }), misplacedProblem(cost, { from, tag }), fullRunProblem(cost, obligations, version, BY_HAND),
+    ].filter((one) => one !== null));
   }
   // REQ-DEPLOYMENT-027
   problems.push(...(await findExpandDebts(root, config)).problems);

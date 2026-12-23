@@ -280,8 +280,18 @@ export async function packagedHistory(repository, packageRoot) {
 export async function upgradeCost(root, { from, version, content = null }) {
   if (from === null) return null;
   const changes = changesBetween(await surfaceAt(root, from), await surfaceAt(root, 'HEAD'));
-  const { declared, seesMore } = declaredFor(await declaredVersions(root), version, content);
-  return { changes, declared, seesMore, breaking: breakingReasons(changes, declared) };
+  const versions = await declaredVersions(root);
+  const { declared, seesMore } = declaredFor(versions, version, content);
+  const misplaced = Object.keys(versions).filter((one) => one !== version && compareVersions(versionOf(`v${one}`), versionOf(from)) > 0);
+  return { changes, declared, seesMore, misplaced, breaking: breakingReasons(changes, declared) };
+}
+
+// REQ-PUBLISHING-004, REQ-PUBLISHING-015
+export function misplacedProblem(cost, { from, tag }) {
+  if (cost === null || cost.misplaced.length === 0) return null;
+  return `В ${DECLARED_FILE} есть записи новее ${from} не под номером выпуска ${tag}: ${cost.misplaced.join(', ')}.`
+    + ' Объявленное под чужим номером не попадёт ни в проверку старшей версии, ни в историю обновлений:'
+    + ` перенесите запись под ${tag.replace(/^v/, '')} либо откройте выпуск с объявленным номером`;
 }
 
 // REQ-PUBLISHING-004, REQ-PUBLISHING-015

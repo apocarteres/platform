@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { RULES } from '../lib/rules.mjs';
 import {
   DECLARED_FILE, SEES_MORE_SECTION, breakingReasons, changesBetween, changesHistory, costSection, declaredIn, declaredProblems, declaredVersions,
-  majorProblem, packagedHistory, reportLines, upgradeCost,
+  majorProblem, misplacedProblem, packagedHistory, reportLines, upgradeCost,
 } from '../lib/release/changes.mjs';
 import { SURFACE_CACHE, commandsOf, contractOf, rulesOf, surfaceAt } from '../lib/release/surface.mjs';
 import { environmentWithoutGit } from '../lib/release/git.mjs';
@@ -251,6 +251,11 @@ test('объявленное автором берётся из файла да�
     assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0' })).breaking, ['ещё не вышло']);
     assert.deepEqual((await upgradeCost(root, { from: 'v1.2.0', version: '1.3.0', content: document })).declared,
       ['ещё не вышло', 'снят адрес'], 'названное в обоих местах не двоится');
+
+    const cost = (version) => upgradeCost(root, { from: 'v1.2.0', version });
+    assert.equal(misplacedProblem(await cost('1.3.0'), { from: 'v1.2.0', tag: 'v1.3.0' }), null, 'записи вышедших версий не мешают');
+    assert.match(misplacedProblem(await cost('1.2.1'), { from: 'v1.2.0', tag: 'v1.2.1' }), /v1\.2\.1: 1\.3\.0\..*под 1\.2\.1 либо/);
+    assert.equal(misplacedProblem(null, { from: null, tag: 'v1.0.0' }), null);
 
     await declare({ '1.1': { braking: ['опечатка'] } });
     await assert.rejects(changesHistory(root), /1\.1: номер версии.*\n.*неизвестный ключ braking/);

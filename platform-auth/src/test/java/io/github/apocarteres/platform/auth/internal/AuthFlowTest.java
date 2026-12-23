@@ -656,6 +656,18 @@ class AuthFlowTest {
   }
 
   @Test
+  @DisplayName("Косая черта в конце не открывает закрытый путь: правило ядра и правило проекта действуют и с ней")
+  void trailingSlashOpensNothing() throws Exception {
+    for (String path : List.of("/api/auth/me/", "/api/auth/sessions/", "/api/things/", "/api/admin/panel/", "/api/module/open/")) {
+      mvc.perform(get(path)).andExpect(status().isUnauthorized());
+    }
+    registered("slash@player.example");
+    Browser browser = new Browser();
+    browser.post("/api/auth/login", login("slash@player.example", PASSWORD)).andExpect(status().isOk());
+    browser.get("/api/admin/panel/").andExpect(status().isForbidden());
+  }
+
+  @Test
   @DisplayName("Изменяющий запрос без токена CSRF отказывает кодом csrf-rejected")
   void csrfIsRequired() throws Exception {
     mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(login("a@b.example", PASSWORD)))

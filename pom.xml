@@ -47,7 +47,8 @@
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-    <spring-boot.version>4.0.8</spring-boot.version>
+    <!-- REQ-DEPS-004, PLT-14 -->
+    <spring-boot.version>4.0.10</spring-boot.version>
     <!-- REQ-DEPS-005, CORE-SEC-014 -->
     <tomcat.version>11.0.30</tomcat.version>
     <!-- REQ-DEPS-005: GHSA-q4xh-88c3-wmh7, GHSA-gx83-3vf8-gh7j, GHSA-wjgm-6hv5-3cvf -->

@@ -9,10 +9,7 @@ import {
   loadObligations, obligationState, overdueObligations, pendingObligations, readState, writeState,
 } from './obligations.mjs';
 import { attested, receiptFor } from './receipt.mjs';
-import { costSection, majorProblem, upgradeCost } from './changes.mjs';
-
-// REQ-PUBLISHING-015
-const COST_SECTION = '## Цена обновления';
+import { COST_SECTION, costSection, majorProblem, misplacedProblem, upgradeCost } from './changes.mjs';
 import {
   commitStanding, commitsInRange, reachableSince, ticketIdsAt, ticketOf, tipOf,
 } from './commits.mjs';
@@ -89,9 +86,11 @@ export async function closability(root, { scheme, retagging = false }) {
   // REQ-PUBLISHING-004, REQ-PUBLISHING-015
   const cost = release === null || !isCore || scheme !== 'semver'
     ? null
-    : await upgradeCost(root, { from: await previousReleaseTag(root, existing, scheme), version: tag.replace(/^v/, ''), content: release.content });
+    : await upgradeCost(root, { from: await previousReleaseTag(root, existing, scheme), version: tag.replace(/^v/, '') });
   const major = cost === null ? null : majorProblem(cost, { from: await previousReleaseTag(root, existing, scheme), tag });
   if (major !== null) problems.push(major);
+  const misplaced = cost === null ? null : misplacedProblem(cost, { from: await previousReleaseTag(root, existing, scheme), tag });
+  if (misplaced !== null) problems.push(misplaced);
   // REQ-DEPS-010
   const fullRun = fullRunProblem(cost, obligations, tag === null ? null : tag.replace(/^v/, ''));
   if (fullRun !== null) problems.push(fullRun);

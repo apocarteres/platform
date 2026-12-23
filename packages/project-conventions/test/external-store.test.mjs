@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { tagCommit, tagMessage } from '../lib/release/git.mjs';
@@ -372,17 +372,45 @@ test('выпуск ядра при внешнем хранилище: несов
     const held = await closeRelease(p.root, context());
     assert.equal(held.closed, false);
     assert.match(held.problems.join('\n'), /Выпуск v1\.1\.0 несовместим \(1\): ответ 200 стал 204/);
-    assert.match(held.problems.join('\n'), /обязательства full-run-1-1-0 в каталоге нет.*Допишите его в packages\/project-conventions\/obligations\.json/);
+    assert.match(held.problems.join('\n'), /обязательства full-run-1-1-0 в каталоге нет.*Объявите его командой conventions release full-run/);
     assert.equal(await tagCommit(p.root, 'v1.1.0'), null);
 
-    await p.store.operate('cancelRelease', { reason: 'несовместимое — старшей версией' });
     await put('packages/project-conventions/declared-changes.json', JSON.stringify({ versions: { '2.0.0': { breaking: ['ответ 200 стал 204'] } } }));
-    await put(catalogue, JSON.stringify({ obligations: [{ ...OBLIGATION, id: 'full-run-2-0-0', since: '2.0.0' }] }));
+    await p.commit('SHOP-OPS-001 Объявленное под другим номером');
+    await p.attest();
+    const misplaced = await closeRelease(p.root, context());
+    assert.equal(misplaced.closed, false);
+    assert.match(misplaced.problems.join('\n'), /записи новее v1\.0\.0 не под номером выпуска v1\.1\.0: 2\.0\.0\./);
+
+    await p.store.operate('cancelRelease', { reason: 'несовместимое — старшей версией' });
+    assert.match((await p.command('release', 'full-run')).stderr, /Открытого выпуска нет/);
+    await openRelease(p.root, context(), { version: '2.0.0', tickets: [] });
+    const declared = await p.command('release', 'full-run');
+    assert.equal(declared.code, 0, declared.stderr);
+    assert.match(declared.stdout, /full-run-2-0-0 объявлено в packages\/project-conventions\/obligations\.json/);
+    const { obligations } = JSON.parse(await readFile(path.join(p.root, catalogue), 'utf8'));
+    assert.deepEqual(obligations.map((one) => one.id), ['full-run-2-0-0']);
+    assert.match(obligations[0].ticket.problem, /tools\.jackson:jackson-bom 3\.1\.5 → 3\.1\.7/);
+    assert.match((await p.command('release', 'full-run')).stderr, /уже объявлено/);
     await p.commit('SHOP-OPS-001 Полный прогон');
     await p.attest();
-    await openRelease(p.root, context(), { version: '2.0.0', tickets: [] });
-    const closed = await closeRelease(p.root, context());
-    assert.equal(closed.closed, true, JSON.stringify(closed.problems));
+
+    p.store.state.failOperation = 'closeRelease';
+    const broken = await p.command('release', 'close');
+    assert.equal(broken.code, 1);
+    assert.doesNotMatch(broken.stdout, /Цена обновления/);
+    // REQ-PUBLISHING-015
+    const cost = /## Цена обновления\n\nНесовместимо \(1\).*\n- ответ 200 стал 204\n\nВерсии компонентов \(1\).*\n- tools\.jackson:jackson-bom 3\.1\.5 → 3\.1\.7\n/;
+    const replayed = await p.command('release', 'close');
+    assert.equal(replayed.code, 0, replayed.stderr);
+    assert.match(replayed.stdout, /доведено по манифесту/);
+    assert.match(replayed.stdout, cost);
+
+    await p.commit('SHOP-OPS-001 Правка');
+    await p.attest();
+    const retagged = await p.command('release', 'reclose', '--reason', 'правка');
+    assert.equal(retagged.code, 0, retagged.stderr);
+    assert.match(retagged.stdout, cost);
   } finally {
     await p.stop();
   }
@@ -505,6 +533,10 @@ test('команды, работающие только с файлами, пр�
       assert.equal(result.code, 1, args.join(' '));
       assert.match(result.stderr, /работает только с задачами и выпусками в файлах/);
     }
+    // REQ-STORE-016
+    const fullRun = await p.command('release', 'full-run');
+    assert.equal(fullRun.code, 1);
+    assert.match(fullRun.stderr, /объявляет само ядро/);
   } finally {
     await p.stop();
   }

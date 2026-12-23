@@ -2,9 +2,11 @@ import { releaseTag, shipsResult, ticketId, withdrawn } from '../release/documen
 import { loadObligations, pendingObligations } from '../release/obligations.mjs';
 import { commitSubject, createTag, headCommit, moveTag, tagCommit, tagMessage } from '../release/git.mjs';
 import { inRolloutOrder } from '../release/rollout.mjs';
-import { accountState, compositionOf, localStanding, ships, storeStanding } from './gate.mjs';
+import { recordFullRun } from '../release/full-run.mjs';
+import { accountState, compositionOf, localStanding, releaseCost, ships, storeStanding } from './gate.mjs';
 import { e2eDeclaration, e2eStanding } from './e2e.mjs';
 import { actionsOf, asDocument, manifestComposition, manifestMessage, manifestOf } from './shape.mjs';
+import { previousTag } from './tags.mjs';
 
 // REQ-STORE-012
 function obligationRequest(obligation) {
@@ -106,7 +108,10 @@ export async function closeRelease(root, context, { reason = null } = {}) {
   if (open.release.status === 'closing') {
     const manifest = await replayed(root, { client, release: open.release, tag });
     if (manifest !== null) {
-      return { closed: true, replayed: true, id, tag, commit: manifest.commit, composition: manifest.composition.map((one) => one.id), reminders: [] };
+      // REQ-PUBLISHING-015
+      const { isCore } = await loadObligations(root);
+      const cost = await releaseCost(root, { scheme, tag, from: await previousTag(root, scheme, tag), isCore, at: manifest.commit });
+      return { closed: true, replayed: true, id, tag, commit: manifest.commit, composition: manifest.composition.map((one) => one.id), reminders: [], cost };
     }
     // REQ-STORE-026
     continuing = !retagging && tagged === null;
@@ -182,7 +187,7 @@ export async function closeRelease(root, context, { reason = null } = {}) {
     }
     return {
       closed: true, id, tag, commit, from: tagged, composition: manifest.composition.map((one) => one.id), reminders: state.reminders,
-      actions: manifest.actions,
+      actions: manifest.actions, cost: state.cost,
     };
   } catch (failure) {
     try {
@@ -270,6 +275,20 @@ export async function accountCommit(root, { client }, { sha, reason }) {
   }
   await client.operate('accountCommit', { sha: found.sha, subject: found.subject, reason: reason ?? '' });
   return { accounted: true, sha: found.sha.slice(0, 8) };
+}
+
+// REQ-DEPS-010, REQ-STORE-016
+export async function declareFullRun(root, { client, scheme }) {
+  const { isCore } = await loadObligations(root);
+  if (!isCore) {
+    return { declared: false, problems: ['Обязательство полного прогона объявляет само ядро: release full-run пишет запись его каталога, а в этом проекте каталога нет'] };
+  }
+  const open = await client.openRelease();
+  if (open.release === null) {
+    return { declared: false, problems: ['Открытого выпуска нет: обязательство полного прогона объявляется в открытом выпуске — откройте его командой release open или на доске хранилища'] };
+  }
+  const tag = releaseTag(open.release.id, scheme);
+  return recordFullRun(root, { from: await previousTag(root, scheme, tag), version: tag.replace(/^v/, '') });
 }
 
 export { compositionOf };

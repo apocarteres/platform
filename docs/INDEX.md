@@ -8,7 +8,7 @@ authority: navigation
 
 # Документация platform
 
-Точка входа в требования, архитектурные решения, эксплуатационные инструкции, задачи и выпуски общего ядра.
+Точка входа в требования, архитектурные решения, эксплуатационные инструкции, задачи и выпуски общего ядра. Задачи и выпуски ведёт [трекер](https://tracker.vadrigar.ru/p/PLT), в репозитории их файлов нет.
 
 Обзор идей пакета правил на английском — [OVERVIEW.md](OVERVIEW.md).
 
@@ -18,21 +18,18 @@ authority: navigation
 2. Манифесты пакетов (`pom.xml`, `package.json`) задают фактические версии; версии не дублируются в инструкциях для агентов.
 3. [Архитектурные решения](decisions/INDEX.md) объясняют причины выбора и альтернативы, но не заменяют требования.
 4. [Эксплуатационные инструкции](runbooks/INDEX.md) описывают публикацию пакетов и обновление потребителей.
-5. [Задачи](tickets/INDEX.md) описывают планы и состояние реализации и не являются источником требований.
+5. Задачи описывают планы и состояние реализации и не являются источником требований.
 
 ## Каталог
 
 - [Требования](REQUIREMENTS.md)
 - [Архитектурные решения](decisions/INDEX.md)
 - [Эксплуатационные инструкции](runbooks/INDEX.md)
-- [Выпуски](releases/INDEX.md)
-- [Открытые задачи](tickets/INDEX.md)
-- [Закрытые задачи](tickets/closed/INDEX.md)
-- [Планы функций](tickets/features/INDEX.md)
+- [Идеи](ideas/INDEX.md)
 
 ## Метаданные документов
 
-Все Markdown-документы каталога начинаются с YAML front matter с обязательными полями `id`, `type`, `status`, `scope`, `authority`. Необязательные поля `depends-on`, `supersedes`, `superseded-by`, `related` содержат идентификаторы документов через запятую. Поле `clause-id-prefix` включает стабильные идентификаторы положений нормативного документа. Поля задач `priority`, `release`, `questions` описаны в [документе задачи](requirements/tickets.md), поля выпусков `opened-on`, `released-on`, `commit` — в [цикле выпуска](requirements/release-cycle.md). Дата изменения не хранится: её источник — Git.
+Все Markdown-документы каталога начинаются с YAML front matter с обязательными полями `id`, `type`, `status`, `scope`, `authority`. Необязательные поля `depends-on`, `supersedes`, `superseded-by`, `related` содержат идентификаторы документов через запятую. Поле `clause-id-prefix` включает стабильные идентификаторы положений нормативного документа. Поля задач и выпусков описаны в [документе задачи](requirements/tickets.md) и в [цикле выпуска](requirements/release-cycle.md); при внешнем хранилище их держит оно ([хранилище задач и выпусков](requirements/ticket-store.md)). Дата изменения не хранится: её источник — Git.
 
 | Тип | Состояния |
 |---|---|
@@ -40,8 +37,6 @@ authority: navigation
 | `requirement` | `draft`, `active`, `superseded` |
 | `decision` | `proposed`, `accepted`, `rejected`, `superseded` |
 | `runbook` | `active`, `retired` |
-| `ticket` | `backlog`, `in_progress`, `blocked`, `done`, `cancelled`, `superseded` |
-| `release` | `draft`, `in_progress`, `blocked`, `released`, `cancelled` |
 | `reference` | `active`, `retired`, `superseded` |
 
 Роли `authority`: `normative`, `supporting`, `historical`, `navigation`.

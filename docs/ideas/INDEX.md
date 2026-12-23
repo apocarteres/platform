@@ -16,6 +16,6 @@ authority: navigation
 
 | Идея | Статус | Вопросы | Задача |
 |---|---|---|---|
-| [OpenAPI-контракт аутентификации ядра и типы профиля проекта](CORE-IDEA-001-openapi-contract-for-core-auth.md) | Принята | — | CORE-ARC-015 |
-| [Тест первым, пробы поломкой — итоговой проверкой набора](CORE-IDEA-002-test-first-with-break-probes.md) | Открыта | открыты | — |
-| [Задачи и выпуски во внешнем хранилище по контракту ядра](CORE-IDEA-003-external-ticket-store.md) | Принята | — | CORE-OPS-126 |
+| [OpenAPI-контракт аутентификации ядра и типы профиля проекта](PLT-IDEA-001-openapi-contract-for-core-auth.md) | Принята | — | CORE-ARC-015 |
+| [Тест первым, пробы поломкой — итоговой проверкой набора](PLT-IDEA-002-test-first-with-break-probes.md) | Открыта | открыты | — |
+| [Задачи и выпуски во внешнем хранилище по контракту ядра](PLT-IDEA-003-external-ticket-store.md) | Принята | — | CORE-OPS-126 |

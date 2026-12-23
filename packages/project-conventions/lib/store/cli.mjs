@@ -2,12 +2,13 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readConfig } from '../config.mjs';
 import { loadObligations, obligationState, pendingObligations } from '../release/obligations.mjs';
+import { COST_SECTION, costSection } from '../release/changes.mjs';
 import { tagCommit } from '../release/git.mjs';
 import { StoreRefusal, StoreUnreachable, storeClient } from './client.mjs';
 import { filesOnly, storeDeclaration } from './config.mjs';
 import { exportProject } from './export.mjs';
 import { moveToStore } from './move.mjs';
-import { accountCommit, closeRelease, finishRelease, finishability, freezeRelease, openRelease, settle } from './cycle.mjs';
+import { accountCommit, closeRelease, declareFullRun, finishRelease, finishability, freezeRelease, openRelease, settle } from './cycle.mjs';
 import { accountState, localStanding, storeStanding } from './gate.mjs';
 import { actionsOf } from './shape.mjs';
 import { checkStore } from './check.mjs';
@@ -131,6 +132,8 @@ async function close(root, context, reason) {
   if (result.replayed) console.log(`Закрытие ${result.id} доведено по манифесту тега ${result.tag}: второй тег не ставился.`);
   else if (retagging) console.log(`Тег ${result.tag} перенесён: ${result.from.slice(0, 8)} → ${result.commit.slice(0, 8)}.`);
   else console.log(`Первый шаг закрытия ${result.id} выполнен: коммит ${result.commit.slice(0, 8)}, задач в составе ${result.composition.length}.`);
+  // REQ-PUBLISHING-015
+  if (result.cost) for (const line of [COST_SECTION, '', ...costSection(result.cost.changes, result.cost.declared, result.cost.seesMore), '']) console.log(line);
   console.log(`Тег выпуска: ${result.tag} — отправьте его: git push origin ${result.tag}${retagging ? ' --force' : ''}`);
   console.log('Выпуск ещё не закрыт: отметьте завершающий шаг командой release finish --note "<чем выполнен>".');
 }
@@ -169,6 +172,16 @@ async function freeze(root, context) {
   console.log(`Состав выпуска ${result.id} заморожен: release close закроет его, release unfreeze --reason вернёт в draft.`);
 }
 
+// REQ-DEPS-010, REQ-STORE-016
+async function fullRun(root, context) {
+  const result = await declareFullRun(root, context);
+  if (!result.declared) {
+    refused('Обязательство полного прогона не объявлено:', result.problems);
+    return;
+  }
+  console.log(`Обязательство ${result.id} объявлено в ${result.file}: зафиксируйте его до записи расписки о verify`);
+}
+
 // REQ-STORE-008, REQ-STORE-026
 const THIN = {
   unfreeze: ({ valueOf }) => ['unfreezeRelease', { reason: valueOf('--reason') ?? '' },
@@ -190,7 +203,7 @@ const THIN = {
 
 // REQ-STORE-001, REQ-STORE-008
 export async function externalRelease(root, store, subcommand, request) {
-  if (subcommand === 'adopt' || subcommand === 'full-run') {
+  if (subcommand === 'adopt') {
     console.error(filesOnly(`release ${subcommand}`));
     process.exitCode = 1;
     return;
@@ -206,6 +219,8 @@ export async function externalRelease(root, store, subcommand, request) {
     else if (subcommand === 'open') await open(root, context, valueOf('--version'), request.tickets, valueOf('--task'));
     // REQ-STORE-026
     else if (subcommand === 'freeze') await freeze(root, context);
+    // REQ-STORE-016
+    else if (subcommand === 'full-run') await fullRun(root, context);
     else if (subcommand === 'account') {
       const result = await accountCommit(root, context, { sha: first, reason: valueOf('--reason') });
       if (!result.accounted) refused('Коммит не учтён:', result.problems);

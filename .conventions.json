@@ -37,8 +37,15 @@
     "scheme": "semver"
   },
   "stack": ["java", "angular"],
-  "ticketPrefix": "CORE",
-  "commitRuleSince": "4eee830",
+  "ticketPrefix": "PLT",
+  "commitRuleSince": "28d0452",
+  "store": {
+    "kind": "external",
+    "url": "https://tracker.vadrigar.ru/api/conventions/PLT",
+    "idPattern": "PLT-\\d+|CORE-[A-Z]{2,5}-\\d{3}",
+    "readKeyEnv": "LS_STORE_READ_KEY",
+    "writeKeyEnv": "LS_STORE_WRITE_KEY"
+  },
   "verify": {
     "parts": {
       "checks": { "command": "mise run verify-part-checks" },

@@ -44,18 +44,12 @@ export function fullRunObligation(version, components) {
 }
 
 // REQ-DEPS-010
-const BY_COMMAND = 'Объявите его командой conventions release full-run';
-
-// REQ-DEPS-010, REQ-STORE-016
-export const BY_HAND = `Допишите его в ${CORE_CATALOGUE} по образцу прежних записей full-run`;
-
-// REQ-DEPS-010
-export function fullRunProblem(cost, obligations, version, declaring = BY_COMMAND) {
+export function fullRunProblem(cost, obligations, version) {
   if (cost === null || version === null || (cost.changes.components ?? []).length === 0) return null;
   const id = fullRunId(version);
   if (obligations.some((one) => one.id === id)) return null;
   return `Выпуск ${version} меняет версии компонентов (${cost.changes.components.join('; ')}), а обязательства ${id} в каталоге нет:`
-    + ` потребитель обязан пройти полный прогон (REQ-DEPS-010). ${declaring}`
+    + ` потребитель обязан пройти полный прогон (REQ-DEPS-010). Объявите его командой conventions release full-run`
     + ' и зафиксируйте каталог до записи расписки — он лежит в дереве кода';
 }
 
@@ -78,7 +72,12 @@ export async function declareFullRun(root, { scheme }) {
   const release = await openRelease(root);
   if (release === null) return { declared: false, problems: ['Открытого выпуска нет: обязательство полного прогона объявляется в открытом выпуске — откройте его командой release open'] };
   const version = releaseTag(release.metadata.get('id'), scheme).replace(/^v/, '');
-  const cost = await upgradeCost(root, { from: await previousTag(root, scheme), version, content: release.content });
+  return recordFullRun(root, { from: await previousTag(root, scheme), version });
+}
+
+// REQ-DEPS-010, REQ-STORE-016
+export async function recordFullRun(root, { from, version }) {
+  const cost = await upgradeCost(root, { from, version });
   const components = cost?.changes.components ?? [];
   if (components.length === 0) return { declared: false, problems: [`Выпуск ${version} версий компонентов не меняет: полный прогон не требуется, закрывайте выпуск командой release close`] };
   const file = path.join(root, CORE_CATALOGUE);

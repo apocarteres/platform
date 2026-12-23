@@ -46,6 +46,10 @@
     "readKeyEnv": "LS_STORE_READ_KEY",
     "writeKeyEnv": "LS_STORE_WRITE_KEY"
   },
+  "e2e": {
+    "required": false,
+    "reason": "у ядра нет QA-стенда и сквозных сценариев: выпуск проверяет набор verify"
+  },
   "verify": {
     "parts": {
       "checks": { "command": "mise run verify-part-checks" },

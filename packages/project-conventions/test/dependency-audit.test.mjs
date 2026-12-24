@@ -50,7 +50,11 @@ fs.copyFileSync(${JSON.stringify(path.join(root, 'list.txt'))}, output);
   await mkdir(path.join(root, 'bin'));
   await writeFile(path.join(root, 'bin/grype'), `#!${process.execPath}
 const fs = require('node:fs');
-const [subject, , format] = process.argv.slice(2);
+const [subject, , format, , settings] = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(path.join(root, 'settings.txt'))}, JSON.stringify({
+  settings: JSON.parse(fs.readFileSync(settings, 'utf8')),
+  environment: Object.keys(process.env).filter((name) => name.startsWith('GRYPE_')),
+}) + '\\n');
 if (format === 'cyclonedx-json') console.log(JSON.stringify({ bomFormat: 'CycloneDX', components: [{ name: 'shaded', purl: 'pkg:maven/a/shaded@1' }] }));
 else {
   fs.copyFileSync(subject.slice('sbom:'.length), ${JSON.stringify(path.join(root, 'seen.json'))});
@@ -63,9 +67,9 @@ else {
 }
 
 // REQ-DEPS-011
-async function audited(root, { args = [], PATH = `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` } = {}) {
+async function audited(root, { args = [], more = {}, PATH = `${path.join(root, 'bin')}${path.delimiter}${process.env.PATH}` } = {}) {
   try {
-    const { stdout, stderr } = await run(process.execPath, [cli, 'dependency-audit', '--root', root, ...args], { env: { ...process.env, PATH } });
+    const { stdout, stderr } = await run(process.execPath, [cli, 'dependency-audit', '--root', root, ...args], { env: { ...process.env, ...more, PATH } });
     return { code: 0, output: `${stdout}${stderr}` };
   } catch (failure) {
     return { code: failure.code, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}` };
@@ -229,6 +233,57 @@ test('повтор уязвимости под номером CVE не печа�
   assert.deepEqual(answer.similar.map((one) => `${one.name} ${one.id}`), ['el CVE-2']);
   assert.deepEqual(answer.disputed.map((one) => `${one.name} ${one.id} ${one.own} ${one.ownSeverity}`), ['core CVE-2 GHSA-2 Low']);
   assert.deepEqual(answer.blocking.map((one) => `${one.name} ${one.id}`), ['core GHSA-1', 'el CVE-2']);
+});
+
+// REQ-DEPS-012
+test('расхождение уровней не печатается о том, что уже роняет набор, и печатается при исключённой записи', () => {
+  const tomcat = byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*');
+  const twice = sorted({
+    matches: [
+      match('core', '1', 'GHSA-1', 'Medium', direct, also('CVE-1')),
+      match('core', '1', 'CVE-1', 'High', tomcat),
+      match('core', '1', 'CVE-1', 'High', byCpe('cpe:2.3:a:apache:core:*:*:*:*:*:maven:*:*')),
+    ],
+  });
+  assert.deepEqual(twice.blocking.map((one) => one.id), ['CVE-1']);
+  assert.deepEqual(twice.disputed, []);
+  const rule = { vulnerability: 'GHSA-1', reason: 'причина', package: { name: 'core', version: '1' } };
+  const excluded = sorted({
+    matches: [match('core', '1', 'CVE-1', 'Critical', tomcat)],
+    ignoredMatches: [match('core', '1', 'GHSA-1', 'Medium', direct, { ...also('CVE-1'), ...under(rule) })],
+  });
+  assert.deepEqual(excluded.blocking, []);
+  assert.deepEqual(excluded.disputed.map((one) => `${one.id} ${one.severity} ${one.own} ${one.ownSeverity}`), ['CVE-1 Critical GHSA-1 Medium']);
+});
+
+// REQ-DEPS-012
+test('сканер получает от проекта только ignore и db: остальные настройки и переменные не действуют и названы', async () => {
+  await on({}, async (root) => {
+    const seen = async () => (await readFile(path.join(root, 'settings.txt'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+    const own = { 'check-for-app-update': false, match: { java: { 'using-cpes': true } } };
+    assert.equal((await audited(root)).code, 0);
+    assert.deepEqual((await seen()).map((one) => one.settings), [own, own]);
+
+    await rm(path.join(root, 'settings.txt'));
+    await writeFile(path.join(root, '.grype.yaml'), [
+      'exclude: ["**/*.jar"]', 'by-cve: true', 'match: {java: {using-cpes: false}}',
+      'db: {validate-age: false}', 'ignore: [{vulnerability: CVE-1}]',
+    ].join('\n'));
+    const answer = await audited(root, { more: { GRYPE_EXCLUDE: '**/*.jar', GRYPE_BY_CVE: 'true', GRYPE_DB_AUTO_UPDATE: 'false' } });
+    assert.equal(answer.code, 0, answer.output);
+    assert.match(answer.output, /без действия остались: exclude, by-cve, match\./);
+    for (const one of await seen()) {
+      assert.deepEqual(one.settings, { ...own, db: { 'validate-age': false }, ignore: [{ vulnerability: 'CVE-1' }] });
+      assert.deepEqual(one.environment, ['GRYPE_DB_AUTO_UPDATE']);
+    }
+
+    for (const text of ['ignore: [', '- одна строка']) {
+      await writeFile(path.join(root, '.grype.yaml'), text);
+      const unread = await audited(root);
+      assert.equal(unread.code, 2, unread.output);
+      assert.match(unread.output, /\.grype\.yaml не читается/);
+    }
+  });
 });
 
 // REQ-DEPS-012

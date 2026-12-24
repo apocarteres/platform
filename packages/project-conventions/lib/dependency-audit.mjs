@@ -25,6 +25,9 @@ const SEVERITIES = ['Unknown', 'Negligible', 'Low', 'Medium', 'High', 'Critical'
 // REQ-DEPS-012
 const THRESHOLD = SEVERITIES.indexOf('High');
 
+// REQ-DEPS-012
+const TAKEN_FROM_PROJECT = ['ignore', 'db'];
+
 // REQ-DEPS-011
 export class NotAudited extends Error {}
 
@@ -217,7 +220,9 @@ export function sorted({ matches = [], ignoredMatches = [] }) {
   const excluded = byEveryNumber(ignoredMatches.filter((match) => isExact(match) && exclusionOf(match).missing.length === 0));
   const refused = new Set(own.filter((match) => isBlocking(findingOf(match))).flatMap(numbersOf));
   const alone = similar.filter((one) => !reported.has(keyOf(one)) && !excluded.has(keyOf(one)) && !refused.has(one.id));
-  const disputed = similar.filter(isBlocking).map((one) => ({ ...one, record: reported.get(keyOf(one)) }))
+  const counted = new Set(exact.map((one) => keyOf(one)));
+  const disputed = similar.filter((one) => isBlocking(one) && !counted.has(keyOf(one)))
+    .map((one) => ({ ...one, record: reported.get(keyOf(one)) ?? excluded.get(keyOf(one)) }))
     .filter(({ record }) => record !== undefined && !isBlocking(record));
   return {
     exact,
@@ -229,13 +234,39 @@ export function sorted({ matches = [], ignoredMatches = [] }) {
   };
 }
 
-// REQ-DEPS-011
-async function scan(scanner, directory, subject, format) {
+// REQ-DEPS-012
+export async function settingsOf(directory) {
+  const text = await readFile(path.join(directory, '.grype.yaml'), 'utf8').catch((failure) => {
+    if (failure.code === 'ENOENT') return '';
+    throw new NotAudited(`.grype.yaml не читается: ${failure.message}`);
+  });
+  const { parse } = await import('yaml');
+  let own;
   try {
-    const { stdout } = await run(scanner, [subject, '-o', format], {
+    own = parse(text) ?? {};
+  } catch (failure) {
+    throw new NotAudited(`.grype.yaml не читается: ${failure.message}`);
+  }
+  if (typeof own !== 'object' || Array.isArray(own)) throw new NotAudited('.grype.yaml не читается: это не перечень настроек');
+  const taken = Object.fromEntries(TAKEN_FROM_PROJECT.filter((key) => own[key] != null).map((key) => [key, own[key]]));
+  return {
+    settings: { ...taken, 'check-for-app-update': false, match: { java: { 'using-cpes': true } } },
+    unused: Object.keys(own).filter((key) => !TAKEN_FROM_PROJECT.includes(key)),
+  };
+}
+
+// REQ-DEPS-012
+function scannerEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GRYPE_') || name.startsWith('GRYPE_DB_')));
+}
+
+// REQ-DEPS-011
+async function scan(scanner, directory, settings, subject, format) {
+  try {
+    const { stdout } = await run(scanner, [subject, '-o', format, '-c', settings], {
       cwd: directory,
       maxBuffer: OUTPUT_LIMIT,
-      env: { ...process.env, GRYPE_CHECK_FOR_APP_UPDATE: 'false', GRYPE_MATCH_JAVA_USING_CPES: 'true', GRYPE_FAIL_ON_SEVERITY: '' },
+      env: scannerEnvironment(),
     });
     return JSON.parse(stdout);
   } catch (failure) {
@@ -261,6 +292,7 @@ export async function auditDependencies(directory, { jar = null, maven = null, s
   });
   const libraries = readable(subject, archive);
   if (libraries.length === 0) throw new NotAudited(`${subject}: вложенных библиотек нет — это не исполняемый jar службы`);
+  const { settings, unused } = await settingsOf(directory);
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'dependency-audit-'));
   try {
     const { known, unknown } = await identify(libraries, await resolvedArtifacts(directory, maven, scratch));
@@ -269,10 +301,12 @@ export async function auditDependencies(directory, { jar = null, maven = null, s
         + '\nСоберите jar начисто из этого же дерева и с теми же профилями Maven');
     }
     const bill = path.join(scratch, 'bill.cdx.json');
-    await writeFile(bill, JSON.stringify(withCoordinates(await scan(scanner, directory, subject, 'cyclonedx-json'), known)));
-    const answer = await scan(scanner, directory, `sbom:${bill}`, 'json');
+    const file = path.join(scratch, 'grype.yaml');
+    await writeFile(file, JSON.stringify(settings));
+    await writeFile(bill, JSON.stringify(withCoordinates(await scan(scanner, directory, file, subject, 'cyclonedx-json'), known)));
+    const answer = await scan(scanner, directory, file, `sbom:${bill}`, 'json');
     if (!Array.isArray(answer.matches)) throw new NotAudited('Сканер ответил без перечня находок');
-    return { jar: subject, libraries, base: answer.descriptor?.db?.status?.built ?? null, ...sorted(answer) };
+    return { jar: subject, libraries, base: answer.descriptor?.db?.status?.built ?? null, unused, ...sorted(answer) };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

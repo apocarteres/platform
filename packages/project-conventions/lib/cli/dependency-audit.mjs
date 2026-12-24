@@ -32,6 +32,9 @@ export async function dependencyAudit(root, parsed) {
   }
   console.log(`Аудит зависимостей: ${path.relative(root, result.jar)}, библиотек ${result.libraries.length}, координаты Maven известны у всех.`);
   console.log(`База уязвимостей от ${result.base ?? 'неизвестной даты: сканер её не назвал'}.`);
+  if (result.unused.length > 0) {
+    console.log(`Из .grype.yaml команда берёт только ignore и db; без действия остались: ${result.unused.join(', ')}.`);
+  }
   if (result.exact.length > 0) {
     console.log(`Уязвимости по координатам Maven: ${result.exact.length}.`);
     console.log(table(result.exact));
@@ -45,11 +48,11 @@ export async function dependencyAudit(root, parsed) {
     console.log(table(result.disputed, DISPUTED));
   }
   if (result.ignored.length > 0) {
-    console.log(`Исключено настройкой сканера: ${result.ignored.length}.`);
+    console.log(`Исключено записями ignore: ${result.ignored.length}.`);
     console.log(table(result.ignored, EXCLUDED));
   }
   if (result.vague.length > 0) {
-    console.error('Аудит зависимостей не выполнен: настройка сканера скрывает уязвимость уровня High или выше, не назвав её полностью. Нужна запись ignore в .grype.yaml: уязвимость, точное имя и версия библиотеки, причина (REQ-DEPS-012):');
+    console.error('Аудит зависимостей не выполнен: запись ignore в .grype.yaml скрывает уязвимость уровня High или выше, не назвав её полностью. Нужны уязвимость, точное имя и версия библиотеки, причина (REQ-DEPS-012):');
     for (const one of result.vague) console.error(`- ${one.name} ${one.version} ${one.id}: не хватает ${one.missing.join(', ')}`);
     process.exitCode = 2;
     return;

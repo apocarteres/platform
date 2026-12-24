@@ -17,6 +17,8 @@ const VULNERABLE = [
   ['org.springframework.boot', 'spring-boot-security', '4.0.8'],
   ['org.postgresql', 'postgresql', '42.7.14'],
   ['org.springframework', 'spring-core', '7.0.8'],
+  ['org.springframework', 'spring-expression', '7.0.8'],
+  ['org.apache.kafka', 'kafka-clients', '4.1.2'],
 ];
 
 function pom(dependencies) {
@@ -49,7 +51,7 @@ ${dependencies.map(([group, artifact, version]) => `    <dependency>
 }
 
 // REQ-DEPS-011, REQ-QUALITY-014
-test('аудит собранной службы отказывает на заведомо уязвимых spring-boot-security 4.0.8, драйвере PostgreSQL 42.7.14 и spring-core 7.0.8', async () => {
+test('аудит собранной службы отказывает на заведомо уязвимых spring-boot-security 4.0.8, драйвере PostgreSQL 42.7.14, Spring Framework 7.0.8 и kafka-clients 4.1.2', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'audit-live-'));
   try {
     await writeFile(path.join(root, 'pom.xml'), pom(VULNERABLE));
@@ -62,6 +64,7 @@ test('аудит собранной службы отказывает на за�
     assert.match(exact, /spring-boot-security\s+4\.0\.8\s.*\s(High|Critical)\n/, answer.output);
     assert.match(exact, /postgresql\s+42\.7\.14\s.*CVE-2026-134841\s+High\n/, answer.output);
     assert.match(similar, /spring-core\s+7\.0\.8\s.*CVE-2026-59283\s+Critical\n/, answer.output);
+    assert.match(similar, /kafka-clients\s+4\.1\.2\s.*CVE-2026-111108\s+Critical\n/, answer.output);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

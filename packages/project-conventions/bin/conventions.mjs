@@ -32,6 +32,7 @@ import {
   unknown, upgradeReport,
 } from '../lib/cli/commands.mjs';
 import { parseArguments } from '../lib/cli/arguments.mjs';
+import { dependencyAudit } from '../lib/cli/dependency-audit.mjs';
 import {
   releaseAccount, releaseAdopt, releaseFullRun, releaseCancel, releaseClose, releaseDefer, releaseDrop, releaseFinish, releaseMark,
   closeCommitFiles, releaseOpen, releaseReclose, releaseSatisfy, releaseStatus, summariesAfterTheCycle, ticketList,
@@ -421,7 +422,7 @@ async function feedbackTemplate(root) {
 
 // REQ-RELEASE-028
 const COMMANDS = 'conventions <check|docs-check|tickets-index|tickets-renumber|releases-index|sync'
-  + '|feedback-template|baseline|receipt|run|build|naming|obligations|commits|store|health|unknown|static-check|migrations|attested|deps|components|deploy-args|deployed|manifest|jvm-args|upgrade-report|backups|telemetry|mail|release> [--root <path>]';
+  + '|feedback-template|baseline|receipt|run|build|naming|obligations|commits|store|health|unknown|static-check|migrations|attested|deps|dependency-audit|components|deploy-args|deployed|manifest|jvm-args|upgrade-report|backups|telemetry|mail|release> [--root <path>]';
 
 // REQ-RELEASE-028
 const USAGE = {
@@ -471,6 +472,9 @@ const USAGE = {
     + '\n  Печатает объявленные составляющие проекта по одной в строке; с --environments — среды.',
   deps: 'conventions deps --dir <каталог> [--state <файл>] [--tools node,npm] [--record] [--root <path>]'
     + '\n  Код 0 — зависимости не менялись, ставить нечего; код 1 — изменились.',
+  'dependency-audit': 'conventions dependency-audit [--dir <каталог модуля>] [--jar <файл>] [--maven <команда>] [--root <path>]'
+    + '\n  Сверяет библиотеки собранного jar с базой уязвимостей; координаты библиотек берёт у Maven. Нужны собранный jar, Maven и grype.'
+    + '\n  Код 0 — уязвимостей уровня High и выше нет; код 1 — есть; код 2 — проверка не выполнена.',
   release: 'conventions release <status|close|reclose|mark|finish|open|freeze|unfreeze|record-e2e|drop|cancel|adopt|defer|satisfy|account> [--root <path>]',
 };
 
@@ -547,6 +551,7 @@ const SPEC = {
   'upgrade-report': { values: ['--from', '--to'] },
   'jvm-args': { values: ['--env', '--archive', '--aot'] },
   deps: { values: ['--dir', '--state', '--tools'], flags: ['--record'] },
+  'dependency-audit': { values: ['--dir', '--jar', '--maven'] },
   components: { flags: ['--environments', '--full'] },
   deployed: { values: ['--artifact', '--container', '--label', '--installed'] },
   backups: { values: ['--receipt', '--file', '--note', '--source'], flags: ['--check', '--restored', '--storage'] },
@@ -636,6 +641,8 @@ if (command === undefined || command === '--help') {
     // REQ-QUALITY-004
     else if (command === 'attested') await attestedCommand(root, parsed);
     else if (command === 'deps') await deps(root, parsed, { usage: USAGE, refuse });
+    // REQ-DEPS-011
+    else if (command === 'dependency-audit') await dependencyAudit(root, parsed);
     else if (command === 'components') {
       // REQ-DEPLOYMENT-020
       await components(root, {

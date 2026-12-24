@@ -26,7 +26,16 @@ const SEVERITIES = ['Unknown', 'Negligible', 'Low', 'Medium', 'High', 'Critical'
 const THRESHOLD = SEVERITIES.indexOf('High');
 
 // REQ-DEPS-012
-const TAKEN_FROM_PROJECT = ['ignore', 'db'];
+const BASE_SETTINGS = ['update-url', 'ca-cert', 'cache-dir', 'auto-update', 'validate-age', 'max-allowed-built-age'];
+
+// REQ-DEPS-012
+const OF_OTHER_PRODUCTS = [
+  {
+    ids: ['CVE-2016-5425', 'CVE-2016-6325'],
+    groups: ['org.apache.tomcat.embed', 'org.apache.tomcat'],
+    reason: 'права на файлы пакета Tomcat для Red Hat, в библиотеках Maven этих файлов нет',
+  },
+];
 
 // REQ-DEPS-011
 export class NotAudited extends Error {}
@@ -211,10 +220,18 @@ function byEveryNumber(matches) {
 }
 
 // REQ-DEPS-012
-export function sorted({ matches = [], ignoredMatches = [] }) {
+function ofOtherProduct(finding, libraries) {
+  const same = libraries.filter((one) => one.artifact === finding.name && one.version === finding.version);
+  return OF_OTHER_PRODUCTS.find(({ ids, groups }) => ids.includes(finding.id) && same.length > 0 && same.every((one) => groups.includes(one.group)));
+}
+
+// REQ-DEPS-012
+export function sorted({ matches = [], ignoredMatches = [] }, libraries = []) {
   const own = matches.filter(isExact);
   const exact = distinct(own.map(findingOf));
-  const similar = distinct(matches.filter((match) => !isExact(match)).map(findingOf));
+  const named = distinct(matches.filter((match) => !isExact(match)).map(findingOf));
+  const foreign = named.map((one) => ({ ...one, reason: ofOtherProduct(one, libraries)?.reason })).filter((one) => one.reason !== undefined);
+  const similar = named.filter((one) => ofOtherProduct(one, libraries) === undefined);
   const ignored = distinct(ignoredMatches.map(exclusionOf));
   const reported = byEveryNumber(own);
   const excluded = byEveryNumber(ignoredMatches.filter((match) => isExact(match) && exclusionOf(match).missing.length === 0));
@@ -227,6 +244,7 @@ export function sorted({ matches = [], ignoredMatches = [] }) {
   return {
     exact,
     similar: alone,
+    foreign,
     disputed: disputed.map(({ record, ...one }) => ({ ...one, own: record.id, ownSeverity: record.severity })),
     ignored,
     vague: ignored.filter((one) => isBlocking(one) && one.missing.length > 0),
@@ -235,29 +253,65 @@ export function sorted({ matches = [], ignoredMatches = [] }) {
 }
 
 // REQ-DEPS-012
-export async function settingsOf(directory) {
+function parsed(parse, text, options) {
+  try {
+    return parse(text, options) ?? {};
+  } catch (failure) {
+    throw new NotAudited(`.grype.yaml не читается: ${failure.message}`);
+  }
+}
+
+function isMap(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function keysOutside(value, allowed, prefix = '') {
+  return Object.keys(value).filter((key) => !allowed.includes(key)).map((key) => `${prefix}${key}`);
+}
+
+// REQ-DEPS-012
+function exclusionWritten(entry, number) {
+  const refuse = (what) => {
+    throw new NotAudited(`.grype.yaml: запись ignore № ${number}: ${what} (REQ-DEPS-012)`);
+  };
+  if (!isMap(entry) || !isMap(entry.package ?? {})) refuse('нужны vulnerability, reason, package.name и package.version');
+  const own = entry.package ?? {};
+  const foreign = [...keysOutside(entry, ['vulnerability', 'reason', 'package', 'include-aliases']), ...keysOutside(own, ['name', 'version'], 'package.')];
+  if (foreign.length > 0) refuse(`незнакомые ключи: ${foreign.join(', ')}`);
+  const parts = [['vulnerability', entry.vulnerability], ['reason', entry.reason], ['package.name', own.name], ['package.version', own.version]];
+  const missing = parts.filter(([, value]) => typeof value !== 'string' || value.trim() === '').map(([key]) => key);
+  if (missing.length > 0) refuse(`не хватает ${missing.join(', ')}`);
+  if (/[^\w.-]/.test(own.name)) refuse(`${own.name} — шаблон, а не точное имя библиотеки`);
+  return {
+    vulnerability: entry.vulnerability,
+    reason: entry.reason,
+    package: { name: own.name, version: own.version },
+    'include-aliases': entry['include-aliases'] === 'true',
+  };
+}
+
+// REQ-DEPS-012
+export async function settingsOf(directory, environment = process.env) {
+  const variables = BASE_SETTINGS.map((key) => `GRYPE_DB_${key.replaceAll('-', '_').toUpperCase()}`);
+  const foreign = Object.keys(environment).filter((name) => name.startsWith('GRYPE_') && !variables.includes(name));
+  if (foreign.length > 0) throw new NotAudited(`переменные сканера меняют ответ аудита, уберите их: ${foreign.join(', ')} (REQ-DEPS-012)`);
   const text = await readFile(path.join(directory, '.grype.yaml'), 'utf8').catch((failure) => {
     if (failure.code === 'ENOENT') return '';
     throw new NotAudited(`.grype.yaml не читается: ${failure.message}`);
   });
   const { parse } = await import('yaml');
-  let own;
-  try {
-    own = parse(text) ?? {};
-  } catch (failure) {
-    throw new NotAudited(`.grype.yaml не читается: ${failure.message}`);
-  }
-  if (typeof own !== 'object' || Array.isArray(own)) throw new NotAudited('.grype.yaml не читается: это не перечень настроек');
-  const taken = Object.fromEntries(TAKEN_FROM_PROJECT.filter((key) => own[key] != null).map((key) => [key, own[key]]));
+  const own = parsed(parse, text);
+  if (!isMap(own) || !isMap(own.db ?? {})) throw new NotAudited('.grype.yaml не читается: это не перечень настроек');
+  const refused = [...keysOutside(own, ['ignore', 'db']), ...keysOutside(own.db ?? {}, BASE_SETTINGS, 'db.')];
+  if (refused.length > 0) throw new NotAudited(`.grype.yaml: эти настройки меняют ответ аудита, команда их не принимает: ${refused.join(', ')} (REQ-DEPS-012)`);
+  const written = parsed(parse, text, { schema: 'failsafe' }).ignore || [];
+  if (!Array.isArray(written)) throw new NotAudited('.grype.yaml не читается: ignore — не перечень записей');
   return {
-    settings: { ...taken, 'check-for-app-update': false, match: { java: { 'using-cpes': true } } },
-    unused: Object.keys(own).filter((key) => !TAKEN_FROM_PROJECT.includes(key)),
+    ignore: written.map((entry, index) => exclusionWritten(entry, index + 1)),
+    db: own.db ?? {},
+    'check-for-app-update': false,
+    match: { java: { 'using-cpes': true } },
   };
-}
-
-// REQ-DEPS-012
-function scannerEnvironment() {
-  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GRYPE_') || name.startsWith('GRYPE_DB_')));
 }
 
 // REQ-DEPS-011
@@ -266,7 +320,6 @@ async function scan(scanner, directory, settings, subject, format) {
     const { stdout } = await run(scanner, [subject, '-o', format, '-c', settings], {
       cwd: directory,
       maxBuffer: OUTPUT_LIMIT,
-      env: scannerEnvironment(),
     });
     return JSON.parse(stdout);
   } catch (failure) {
@@ -292,7 +345,7 @@ export async function auditDependencies(directory, { jar = null, maven = null, s
   });
   const libraries = readable(subject, archive);
   if (libraries.length === 0) throw new NotAudited(`${subject}: вложенных библиотек нет — это не исполняемый jar службы`);
-  const { settings, unused } = await settingsOf(directory);
+  const settings = await settingsOf(directory);
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'dependency-audit-'));
   try {
     const { known, unknown } = await identify(libraries, await resolvedArtifacts(directory, maven, scratch));
@@ -306,7 +359,7 @@ export async function auditDependencies(directory, { jar = null, maven = null, s
     await writeFile(bill, JSON.stringify(withCoordinates(await scan(scanner, directory, file, subject, 'cyclonedx-json'), known)));
     const answer = await scan(scanner, directory, file, `sbom:${bill}`, 'json');
     if (!Array.isArray(answer.matches)) throw new NotAudited('Сканер ответил без перечня находок');
-    return { jar: subject, libraries, base: answer.descriptor?.db?.status?.built ?? null, unused, ...sorted(answer) };
+    return { jar: subject, libraries, base: answer.descriptor?.db?.status?.built ?? null, ...sorted(answer, known) };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

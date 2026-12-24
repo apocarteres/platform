@@ -98,16 +98,17 @@ run = "node_modules/.bin/conventions dependency-audit"
 
 ```yaml
 ignore:
-  - vulnerability: CVE-2016-5425
-    reason: "Пакет Tomcat для Red Hat, не библиотека; PRJ-12"
+  - vulnerability: CVE-2030-0001
+    reason: "Уязвим другой продукт с тем же именем; PRJ-12"
     package:
-      name: tomcat-embed-core
-      version: 11.0.30
+      name: some-library
+      version: 1.2.3
 ```
 
-Кроме `ignore`, из этого файла действует только `db` (где и как брать базу):
-остальное, например `exclude`, `by-cve` и `only-fixed`, команда сканеру не
-передаёт и называет в выводе.
+Кроме `ignore`, файл может задать только базу уязвимостей: `db.update-url`,
+`db.ca-cert`, `db.cache-dir`, `db.auto-update`, `db.validate-age`,
+`db.max-allowed-built-age`. На любой другой ключ и на переменную `GRYPE_*`,
+кроме одноимённых `GRYPE_DB_*`, команда отвечает кодом 2.
 
 ## Обновление версии ядра
 

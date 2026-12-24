@@ -32,9 +32,6 @@ export async function dependencyAudit(root, parsed) {
   }
   console.log(`Аудит зависимостей: ${path.relative(root, result.jar)}, библиотек ${result.libraries.length}, координаты Maven известны у всех.`);
   console.log(`База уязвимостей от ${result.base ?? 'неизвестной даты: сканер её не назвал'}.`);
-  if (result.unused.length > 0) {
-    console.log(`Из .grype.yaml команда берёт только ignore и db; без действия остались: ${result.unused.join(', ')}.`);
-  }
   if (result.exact.length > 0) {
     console.log(`Уязвимости по координатам Maven: ${result.exact.length}.`);
     console.log(table(result.exact));
@@ -46,6 +43,10 @@ export async function dependencyAudit(root, parsed) {
   if (result.disputed.length > 0) {
     console.log(`Уровень High и выше только по имени продукта, запись самой библиотеки ставит ниже: ${result.disputed.length}. Набор они не роняют:`);
     console.log(table(result.disputed, DISPUTED));
+  }
+  if (result.foreign.length > 0) {
+    console.log(`Уязвимости других продуктов по перечню ядра (REQ-DEPS-012): ${result.foreign.length}. Набор они не роняют:`);
+    console.log(table(result.foreign, EXCLUDED));
   }
   if (result.ignored.length > 0) {
     console.log(`Исключено записями ignore: ${result.ignored.length}.`);

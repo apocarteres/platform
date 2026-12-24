@@ -257,33 +257,77 @@ test('расхождение уровней не печатается о том,
 });
 
 // REQ-DEPS-012
-test('сканер получает от проекта только ignore и db: остальные настройки и переменные не действуют и названы', async () => {
+test('сканер получает настройки команды, а от проекта — только проверенные записи ignore и сведения о базе', async () => {
   await on({}, async (root) => {
     const seen = async () => (await readFile(path.join(root, 'settings.txt'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-    const own = { 'check-for-app-update': false, match: { java: { 'using-cpes': true } } };
+    const own = { ignore: [], db: {}, 'check-for-app-update': false, match: { java: { 'using-cpes': true } } };
     assert.equal((await audited(root)).code, 0);
     assert.deepEqual((await seen()).map((one) => one.settings), [own, own]);
 
     await rm(path.join(root, 'settings.txt'));
-    await writeFile(path.join(root, '.grype.yaml'), [
-      'exclude: ["**/*.jar"]', 'by-cve: true', 'match: {java: {using-cpes: false}}',
-      'db: {validate-age: false}', 'ignore: [{vulnerability: CVE-1}]',
-    ].join('\n'));
-    const answer = await audited(root, { more: { GRYPE_EXCLUDE: '**/*.jar', GRYPE_BY_CVE: 'true', GRYPE_DB_AUTO_UPDATE: 'false' } });
+    await writeFile(path.join(root, '.grype.yaml'), `db: {validate-age: false, update-url: "https://mirror.test/db"}
+ignore:
+  - {vulnerability: CVE-1, include-aliases: true, reason: причина, package: {name: one, version: 1.10}}
+`);
+    const answer = await audited(root, { more: { GRYPE_DB_AUTO_UPDATE: 'false' } });
     assert.equal(answer.code, 0, answer.output);
-    assert.match(answer.output, /без действия остались: exclude, by-cve, match\./);
     for (const one of await seen()) {
-      assert.deepEqual(one.settings, { ...own, db: { 'validate-age': false }, ignore: [{ vulnerability: 'CVE-1' }] });
+      assert.deepEqual(one.settings, {
+        ...own,
+        db: { 'validate-age': false, 'update-url': 'https://mirror.test/db' },
+        ignore: [{ vulnerability: 'CVE-1', reason: 'причина', package: { name: 'one', version: '1.10' }, 'include-aliases': true }],
+      });
       assert.deepEqual(one.environment, ['GRYPE_DB_AUTO_UPDATE']);
     }
-
-    for (const text of ['ignore: [', '- одна строка']) {
-      await writeFile(path.join(root, '.grype.yaml'), text);
-      const unread = await audited(root);
-      assert.equal(unread.code, 2, unread.output);
-      assert.match(unread.output, /\.grype\.yaml не читается/);
-    }
   });
+});
+
+// REQ-DEPS-012
+test('чужая настройка, переменная сканера и неполная запись ignore — код 2 с названием лишнего или недостающего', async () => {
+  const whole = 'vulnerability: CVE-1, reason: причина, package: {name: one, version: 1.0}';
+  await on({}, async (root) => {
+    for (const [text, expected] of [
+      ['exclude: ["**/*.jar"]', /не принимает: exclude /],
+      ['by-cve: true', /не принимает: by-cve /],
+      ['only-fixed: false\nсвоя: 1', /не принимает: only-fixed, своя /],
+      ['db: {validate-by-hash-on-start: false}', /не принимает: db\.validate-by-hash-on-start /],
+      ['ignore: [', /\.grype\.yaml не читается/],
+      ['- одна строка', /не перечень настроек/],
+      ['ignore: {vulnerability: CVE-1}', /не перечень записей/],
+      [`ignore: [{${whole}}, {package: {type: java-archive}}]`, /запись ignore № 2: незнакомые ключи: package\.type /],
+      ['ignore: [{vulnerability: CVE-1, reason: причина, pakage: {name: one, version: 1.0}}]', /№ 1: незнакомые ключи: pakage /],
+      ['ignore: [{vulnerability: CVE-1, reason: " ", package: {name: one}}]', /№ 1: не хватает reason, package\.version /],
+      ['ignore: [{reason: причина, package: {version: 1.0}}]', /№ 1: не хватает vulnerability, package\.name /],
+      [`ignore: [{${whole.replace('one', '"one.*"')}}]`, /№ 1: one\.\* — шаблон/],
+    ]) {
+      await writeFile(path.join(root, '.grype.yaml'), text);
+      const answer = await audited(root);
+      assert.equal(answer.code, 2, `${text}\n${answer.output}`);
+      assert.match(answer.output, expected);
+    }
+    await rm(path.join(root, '.grype.yaml'));
+    const answer = await audited(root, { more: { GRYPE_EXCLUDE: '**/*.jar', GRYPE_DB_AUTO_UPDATE: 'false' } });
+    assert.equal(answer.code, 2, answer.output);
+    assert.match(answer.output, /уберите их: GRYPE_EXCLUDE \(/);
+  });
+});
+
+// REQ-DEPS-012
+test('уязвимость другого продукта из перечня ядра не роняет набор ни при какой версии и печатается с причиной', async () => {
+  const redHat = (name) => match(name, '11.0.30', 'CVE-2016-5425', 'High', byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*'));
+  const embedded = { file: 'tomcat-embed-core-11.0.30.jar', line: 'org.apache.tomcat.embed:tomcat-embed-core:jar:11.0.30:compile' };
+  await on({ nested: [embedded.file], listed: [embedded], answer: { matches: [redHat('tomcat-embed-core')] } }, async (root) => {
+    const answer = await audited(root);
+    assert.equal(answer.code, 0, answer.output);
+    assert.match(answer.output, /по перечню ядра \(REQ-DEPS-012\): 1\.[\s\S]*tomcat-embed-core\s+11\.0\.30\s+9\.9\.9\s+CVE-2016-5425\s+High\s+права на файлы/);
+  });
+  const library = (group) => [{ group, artifact: 'tomcat-embed-core', version: '11.0.30' }];
+  const blocking = (one, libraries) => sorted({ matches: [one] }, libraries).blocking.length;
+  assert.equal(blocking(redHat('tomcat-embed-core'), library('org.apache.tomcat.embed')), 0);
+  assert.equal(blocking(redHat('tomcat-embed-core'), library('example.other')), 1);
+  assert.equal(blocking(redHat('tomcat-embed-core'), []), 1);
+  assert.equal(blocking({ ...redHat('tomcat-embed-core'), matchDetails: direct }, library('org.apache.tomcat.embed')), 1);
+  assert.equal(blocking(match('tomcat-embed-core', '11.0.30', 'CVE-2016-9999', 'High', byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*')), library('org.apache.tomcat.embed')), 1);
 });
 
 // REQ-DEPS-012

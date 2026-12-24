@@ -28,8 +28,12 @@ const under = (...rules) => ({ appliedIgnoreRules: rules });
 const direct = [{ type: 'exact-direct-match' }];
 const byCpe = (...cpes) => [{ type: 'cpe-match', found: { cpes } }];
 
+const official = { built: '2026-12-23T06:20:21Z', from: 'https://grype.anchore.io/databases/v6/base.tar.zst?checksum=sha256%3Aaa' };
+const from = (status) => ({ descriptor: { db: { status } } });
+const known = [match('log4j-core', '2.14.1', 'GHSA-jfh8-c2jp-5v3q', 'Critical', direct), match('log4j-core', '2.14.1', 'CVE-2021-44228', 'Critical', direct)];
+
 // REQ-DEPS-011
-async function service({ nested = [SECURITY.file], listed = [SECURITY], answer = { matches: [] } } = {}) {
+async function service({ nested = [SECURITY.file], listed = [SECURITY], answer = { matches: [] }, control = { matches: known } } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'audit-service-'));
   const repository = path.join(root, 'repository');
   await mkdir(repository);
@@ -41,7 +45,8 @@ async function service({ nested = [SECURITY.file], listed = [SECURITY], answer =
   }));
   const lines = ['', 'The following files have been resolved:', ...listed.map((one) => `   ${one.line}:${path.join(repository, one.file)} -- module some.module (auto)`), ''];
   await writeFile(path.join(root, 'list.txt'), lines.join('\n'));
-  await writeFile(path.join(root, 'answer.json'), JSON.stringify(answer));
+  await writeFile(path.join(root, 'answer.json'), JSON.stringify({ ...from(official), ...answer }));
+  await writeFile(path.join(root, 'control.json'), JSON.stringify({ ...from(official), ...control }));
   await writeFile(path.join(root, 'mvnw'), `#!${process.execPath}
 const fs = require('node:fs');
 const output = process.argv.find((one) => one.startsWith('-DoutputFile=')).slice('-DoutputFile='.length);
@@ -53,9 +58,9 @@ const fs = require('node:fs');
 const [subject, , format, , settings] = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(path.join(root, 'settings.txt'))}, JSON.stringify({
   settings: JSON.parse(fs.readFileSync(settings, 'utf8')),
-  environment: Object.keys(process.env).filter((name) => name.startsWith('GRYPE_')),
 }) + '\\n');
-if (format === 'cyclonedx-json') console.log(JSON.stringify({ bomFormat: 'CycloneDX', components: [{ name: 'shaded', purl: 'pkg:maven/a/shaded@1' }] }));
+if (subject.endsWith('control.cdx.json')) console.log(fs.readFileSync(${JSON.stringify(path.join(root, 'control.json'))}, 'utf8'));
+else if (format === 'cyclonedx-json') console.log(JSON.stringify({ bomFormat: 'CycloneDX', components: [{ name: 'shaded', purl: 'pkg:maven/a/shaded@1' }] }));
 else {
   fs.copyFileSync(subject.slice('sbom:'.length), ${JSON.stringify(path.join(root, 'seen.json'))});
   console.log(fs.readFileSync(${JSON.stringify(path.join(root, 'answer.json'))}, 'utf8'));
@@ -167,15 +172,32 @@ test('повреждённый jar и отсутствующий перечен�
 });
 
 // REQ-DEPS-011
-test('ответ называет дату базы уязвимостей, а ответ без перечня находок — отказ', async () => {
-  await on({ answer: { matches: [], descriptor: { db: { status: { built: '2026-12-23T06:20:21Z' } } } } }, async (root) => {
-    assert.match((await audited(root)).output, /База уязвимостей от 2026-12-23T06:20:21Z/);
+test('ответ называет дату и источник базы уязвимостей, а ответ без перечня находок — отказ', async () => {
+  await on({}, async (root) => {
+    assert.match((await audited(root)).output, /База уязвимостей от 2026-12-23T06:20:21Z: https:\/\/grype\.anchore\.io\/databases\/v6\/base\.tar\.zst\n/);
   });
-  await on({ answer: {} }, async (root) => {
+  await on({ answer: { matches: undefined } }, async (root) => {
     const answer = await audited(root);
     assert.equal(answer.code, 2, answer.output);
     assert.match(answer.output, /без перечня находок/);
   });
+});
+
+// REQ-DEPS-012
+test('база из другого источника и сканер, который не находит известную уязвимость, — код 2, а не «уязвимостей нет»', async () => {
+  for (const [options, expected] of [
+    [{ answer: { matches: [], ...from({ ...official, from: 'http://127.0.0.1:28123/v6/base.tar.gz' }) } }, /из другого источника: http:\/\/127\.0\.0\.1/],
+    [{ control: { matches: known, ...from({ ...official, from: 'manual import' }) } }, /из другого источника: manual import/],
+    [{ answer: { matches: [], ...from({ built: official.built }) } }, /не назвал дату и источник/],
+    [{ control: { matches: [] } }, /log4j-core 2\.14\.1: GHSA-jfh8-c2jp-5v3q, CVE-2021-44228\./],
+    [{ control: { matches: known.slice(0, 1) } }, /log4j-core 2\.14\.1: CVE-2021-44228\./],
+  ]) {
+    await on(options, async (root) => {
+      const answer = await audited(root);
+      assert.equal(answer.code, 2, answer.output);
+      assert.match(answer.output, expected);
+    });
+  }
 });
 
 // REQ-DEPS-011
@@ -257,28 +279,21 @@ test('расхождение уровней не печатается о том,
 });
 
 // REQ-DEPS-012
-test('сканер получает настройки команды, а от проекта — только проверенные записи ignore и сведения о базе', async () => {
+test('сканер получает настройки команды, а от проекта — только проверенные записи ignore', async () => {
   await on({}, async (root) => {
     const seen = async () => (await readFile(path.join(root, 'settings.txt'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-    const own = { ignore: [], db: {}, 'check-for-app-update': false, match: { java: { 'using-cpes': true } } };
+    const own = { ignore: [], 'check-for-app-update': false, match: { java: { 'using-cpes': true } } };
     assert.equal((await audited(root)).code, 0);
-    assert.deepEqual((await seen()).map((one) => one.settings), [own, own]);
+    assert.deepEqual((await seen()).map((one) => one.settings), [own, own, own]);
 
     await rm(path.join(root, 'settings.txt'));
-    await writeFile(path.join(root, '.grype.yaml'), `db: {validate-age: false, update-url: "https://mirror.test/db"}
-ignore:
+    await writeFile(path.join(root, '.grype.yaml'), `ignore:
   - {vulnerability: CVE-1, include-aliases: true, reason: причина, package: {name: one, version: 1.10}}
 `);
-    const answer = await audited(root, { more: { GRYPE_DB_AUTO_UPDATE: 'false' } });
+    const answer = await audited(root);
     assert.equal(answer.code, 0, answer.output);
-    for (const one of await seen()) {
-      assert.deepEqual(one.settings, {
-        ...own,
-        db: { 'validate-age': false, 'update-url': 'https://mirror.test/db' },
-        ignore: [{ vulnerability: 'CVE-1', reason: 'причина', package: { name: 'one', version: '1.10' }, 'include-aliases': true }],
-      });
-      assert.deepEqual(one.environment, ['GRYPE_DB_AUTO_UPDATE']);
-    }
+    const ignore = [{ vulnerability: 'CVE-1', reason: 'причина', package: { name: 'one', version: '1.10' }, 'include-aliases': true }];
+    assert.deepEqual((await seen()).map((one) => one.settings), [{ ...own, ignore }, own, { ...own, ignore }]);
   });
 });
 
@@ -290,7 +305,7 @@ test('чужая настройка, переменная сканера и не
       ['exclude: ["**/*.jar"]', /не принимает: exclude /],
       ['by-cve: true', /не принимает: by-cve /],
       ['only-fixed: false\nсвоя: 1', /не принимает: only-fixed, своя /],
-      ['db: {validate-by-hash-on-start: false}', /не принимает: db\.validate-by-hash-on-start /],
+      ['db: {update-url: "http://127.0.0.1:28123"}', /не принимает: db /],
       ['ignore: [', /\.grype\.yaml не читается/],
       ['- одна строка', /не перечень настроек/],
       ['ignore: {vulnerability: CVE-1}', /не перечень записей/],
@@ -306,9 +321,10 @@ test('чужая настройка, переменная сканера и не
       assert.match(answer.output, expected);
     }
     await rm(path.join(root, '.grype.yaml'));
-    const answer = await audited(root, { more: { GRYPE_EXCLUDE: '**/*.jar', GRYPE_DB_AUTO_UPDATE: 'false' } });
+    const answer = await audited(root, { more: { GRYPE_EXCLUDE: '**/*.jar', GRYPE_DB_CACHE_DIR: '/tmp/other' } });
     assert.equal(answer.code, 2, answer.output);
-    assert.match(answer.output, /уберите их: GRYPE_EXCLUDE \(/);
+    assert.match(answer.output, /уберите их: .*GRYPE_EXCLUDE/);
+    assert.match(answer.output, /уберите их: .*GRYPE_DB_CACHE_DIR/);
   });
 });
 

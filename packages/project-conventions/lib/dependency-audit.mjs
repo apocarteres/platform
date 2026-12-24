@@ -26,7 +26,13 @@ const SEVERITIES = ['Unknown', 'Negligible', 'Low', 'Medium', 'High', 'Critical'
 const THRESHOLD = SEVERITIES.indexOf('High');
 
 // REQ-DEPS-012
-const BASE_SETTINGS = ['update-url', 'ca-cert', 'cache-dir', 'auto-update', 'validate-age', 'max-allowed-built-age'];
+const BASE_SOURCE = 'https://grype.anchore.io/databases/';
+
+// REQ-DEPS-012
+const CONTROL = { group: 'org.apache.logging.log4j', artifact: 'log4j-core', version: '2.14.1', cpe: 'cpe:2.3:a:apache:log4j:2.14.1:*:*:*:*:*:*:*' };
+
+// REQ-DEPS-012
+const CONTROL_FINDINGS = ['GHSA-jfh8-c2jp-5v3q', 'CVE-2021-44228'];
 
 // REQ-DEPS-012
 const OF_OTHER_PRODUCTS = [
@@ -138,7 +144,7 @@ export function withCoordinates(bill, libraries) {
         name: one.artifact,
         version: one.version,
         purl: purlOf(one),
-        cpe: `cpe:2.3:a:${[one.group, one.artifact, one.version].map(cpePart).join(':')}:*:*:*:*:*:*:*`,
+        cpe: one.cpe ?? `cpe:2.3:a:${[one.group, one.artifact, one.version].map(cpePart).join(':')}:*:*:*:*:*:*:*`,
         properties: [
           { name: 'syft:package:language', value: 'java' },
           { name: 'syft:package:type', value: 'java-archive' },
@@ -292,8 +298,7 @@ function exclusionWritten(entry, number) {
 
 // REQ-DEPS-012
 export async function settingsOf(directory, environment = process.env) {
-  const variables = BASE_SETTINGS.map((key) => `GRYPE_DB_${key.replaceAll('-', '_').toUpperCase()}`);
-  const foreign = Object.keys(environment).filter((name) => name.startsWith('GRYPE_') && !variables.includes(name));
+  const foreign = Object.keys(environment).filter((name) => name.startsWith('GRYPE_'));
   if (foreign.length > 0) throw new NotAudited(`переменные сканера меняют ответ аудита, уберите их: ${foreign.join(', ')} (REQ-DEPS-012)`);
   const text = await readFile(path.join(directory, '.grype.yaml'), 'utf8').catch((failure) => {
     if (failure.code === 'ENOENT') return '';
@@ -301,14 +306,13 @@ export async function settingsOf(directory, environment = process.env) {
   });
   const { parse } = await import('yaml');
   const own = parsed(parse, text);
-  if (!isMap(own) || !isMap(own.db ?? {})) throw new NotAudited('.grype.yaml не читается: это не перечень настроек');
-  const refused = [...keysOutside(own, ['ignore', 'db']), ...keysOutside(own.db ?? {}, BASE_SETTINGS, 'db.')];
+  if (!isMap(own)) throw new NotAudited('.grype.yaml не читается: это не перечень настроек');
+  const refused = keysOutside(own, ['ignore']);
   if (refused.length > 0) throw new NotAudited(`.grype.yaml: эти настройки меняют ответ аудита, команда их не принимает: ${refused.join(', ')} (REQ-DEPS-012)`);
   const written = parsed(parse, text, { schema: 'failsafe' }).ignore || [];
   if (!Array.isArray(written)) throw new NotAudited('.grype.yaml не читается: ignore — не перечень записей');
   return {
     ignore: written.map((entry, index) => exclusionWritten(entry, index + 1)),
-    db: own.db ?? {},
     'check-for-app-update': false,
     match: { java: { 'using-cpes': true } },
   };
@@ -325,6 +329,32 @@ async function scan(scanner, directory, settings, subject, format) {
   } catch (failure) {
     if (failure.code === 'ENOENT') throw new NotAudited(`${scanner} не найден: закрепите grype в mise.toml и запускайте аудит задачей`);
     throw new NotAudited(`Сканер отказал:\n${lastLines(failure.stderr) || failure.message}`);
+  }
+}
+
+// REQ-DEPS-012
+function baseOf(answer) {
+  if (!Array.isArray(answer.matches)) throw new NotAudited('Сканер ответил без перечня находок');
+  const { built, from } = answer.descriptor?.db?.status ?? {};
+  if (!built || !from) throw new NotAudited('Сканер не назвал дату и источник базы уязвимостей');
+  if (!from.startsWith(BASE_SOURCE)) {
+    throw new NotAudited(`база уязвимостей взята не из ${BASE_SOURCE}, а из другого источника: ${from}. Удалите её командой grype db delete (REQ-DEPS-012)`);
+  }
+  return { built, from: from.split('?')[0] };
+}
+
+// REQ-DEPS-012
+async function checkTheScanner(scanner, directory, settings, scratch) {
+  const file = path.join(scratch, 'control.yaml');
+  const bill = path.join(scratch, 'control.cdx.json');
+  await writeFile(file, JSON.stringify({ ...settings, ignore: [] }));
+  await writeFile(bill, JSON.stringify(withCoordinates({ bomFormat: 'CycloneDX', specVersion: '1.6', version: 1 }, [CONTROL])));
+  const answer = await scan(scanner, directory, file, `sbom:${bill}`, 'json');
+  baseOf(answer);
+  const found = new Set(answer.matches.map((match) => match.vulnerability.id));
+  const missed = CONTROL_FINDINGS.filter((id) => !found.has(id));
+  if (missed.length > 0) {
+    throw new NotAudited(`сканер не находит заведомо известную уязвимость ${CONTROL.artifact} ${CONTROL.version}: ${missed.join(', ')}. Его ответу о службе верить нельзя (REQ-DEPS-012)`);
   }
 }
 
@@ -357,9 +387,9 @@ export async function auditDependencies(directory, { jar = null, maven = null, s
     const file = path.join(scratch, 'grype.yaml');
     await writeFile(file, JSON.stringify(settings));
     await writeFile(bill, JSON.stringify(withCoordinates(await scan(scanner, directory, file, subject, 'cyclonedx-json'), known)));
+    await checkTheScanner(scanner, directory, settings, scratch);
     const answer = await scan(scanner, directory, file, `sbom:${bill}`, 'json');
-    if (!Array.isArray(answer.matches)) throw new NotAudited('Сканер ответил без перечня находок');
-    return { jar: subject, libraries, base: answer.descriptor?.db?.status?.built ?? null, ...sorted(answer, known) };
+    return { jar: subject, libraries, base: baseOf(answer), ...sorted(answer, known) };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

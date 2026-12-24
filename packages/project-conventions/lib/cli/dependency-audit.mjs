@@ -31,7 +31,7 @@ export async function dependencyAudit(root, parsed) {
     return;
   }
   console.log(`Аудит зависимостей: ${path.relative(root, result.jar)}, библиотек ${result.libraries.length}, координаты Maven известны у всех.`);
-  console.log(`База уязвимостей от ${result.base ?? 'неизвестной даты: сканер её не назвал'}.`);
+  console.log(`База уязвимостей от ${result.base.built}: ${result.base.from}`);
   if (result.exact.length > 0) {
     console.log(`Уязвимости по координатам Maven: ${result.exact.length}.`);
     console.log(table(result.exact));

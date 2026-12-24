@@ -3,11 +3,11 @@ import test from 'node:test';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { contentOf, entries } from '../lib/archive.mjs';
-import { listedArtifacts, sorted, withCoordinates } from '../lib/dependency-audit.mjs';
+import { identify, listedArtifacts, nestedLibraries, sorted, withCoordinates } from '../lib/dependency-audit.mjs';
 import { jarOf } from './jar.mjs';
 
 const run = promisify(execFile);
@@ -17,9 +17,13 @@ const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin',
 const SECURITY = { file: 'spring-boot-security-4.0.8.jar', line: 'org.springframework.boot:spring-boot-security:jar:4.0.8:compile' };
 
 // REQ-DEPS-012
-function match(name, version, id, severity, details) {
-  return { artifact: { name, version }, vulnerability: { id, severity, fix: { versions: ['9.9.9'] } }, matchDetails: details };
+function match(name, version, id, severity, details, more = {}) {
+  return { artifact: { name, version }, vulnerability: { id, severity, fix: { versions: ['9.9.9'] } }, matchDetails: details, ...more };
 }
+
+// REQ-DEPS-012
+const also = (...ids) => ({ relatedVulnerabilities: ids.map((id) => ({ id })) });
+const under = (...rules) => ({ appliedIgnoreRules: rules });
 
 const direct = [{ type: 'exact-direct-match' }];
 const byCpe = (...cpes) => [{ type: 'cpe-match', found: { cpes } }];
@@ -126,20 +130,140 @@ test('без jar, без сканера, с лишним jar и с jar без б
   });
 });
 
+// REQ-DEPS-011
+test('повреждённый jar и отсутствующий перечень Maven — код 2: проверка не выполнена, а не найдена уязвимость', async () => {
+  await on({}, async (root) => {
+    const jar = path.join(root, 'target/service.jar');
+    const whole = await readFile(jar);
+    const other = Buffer.from(whole);
+    const central = other.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2]));
+    other.writeUInt16LE(12, central + 10);
+    await writeFile(jar, other);
+    const unread = await audited(root);
+    assert.equal(unread.code, 2, unread.output);
+    assert.match(unread.output, /не выполнен: .*service\.jar: jar не читается: .*способ сжатия 12/);
+
+    const broken = Buffer.from(whole);
+    broken.writeUInt32LE(0xfffffff, broken.length - 10);
+    await writeFile(jar, broken);
+    assert.equal((await audited(root)).code, 2);
+
+    await writeFile(jar, whole);
+    await truncate(jar, whole.length - 30);
+    const cut = await audited(root);
+    assert.equal(cut.code, 2, cut.output);
+    assert.match(cut.output, /jar не читается/);
+
+    await writeFile(jar, whole);
+    await writeFile(path.join(root, 'mvnw'), `#!${process.execPath}\n`);
+    const unlisted = await audited(root);
+    assert.equal(unlisted.code, 2, unlisted.output);
+    assert.match(unlisted.output, /не выполнен: .*перечня зависимостей не записал.*mdep\.skip/);
+  });
+});
+
+// REQ-DEPS-011
+test('ответ называет дату базы уязвимостей, а ответ без перечня находок — отказ', async () => {
+  await on({ answer: { matches: [], descriptor: { db: { status: { built: '2026-12-23T06:20:21Z' } } } } }, async (root) => {
+    assert.match((await audited(root)).output, /База уязвимостей от 2026-12-23T06:20:21Z/);
+  });
+  await on({ answer: {} }, async (root) => {
+    const answer = await audited(root);
+    assert.equal(answer.code, 2, answer.output);
+    assert.match(answer.output, /без перечня находок/);
+  });
+});
+
+// REQ-DEPS-011
+test('библиотеки с одинаковым содержимым проверяются под координатами каждой', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'audit-same-'));
+  try {
+    const file = path.join(root, 'one.jar');
+    await writeFile(file, 'тело');
+    const artifacts = [{ group: 'g', artifact: 'old', version: '1', file }, { group: 'g', artifact: 'new', version: '1', file }];
+    const libraries = nestedLibraries(jarOf({ 'BOOT-INF/lib/old.jar': 'тело', 'BOOT-INF/lib/new.jar': 'тело' }));
+    const { known, unknown } = await identify(libraries, artifacts);
+    assert.deepEqual(known.map((one) => one.artifact), ['old', 'new']);
+    assert.deepEqual(unknown, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 // REQ-DEPS-012
-test('уязвимость уровня High по координатам роняет проверку, совпадение по похожему имени — нет', async () => {
-  const similar = match('tomcat-embed-core', '11.0.30', 'CVE-2016-5425', 'High', byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*'));
+test('High и выше роняет проверку и по координатам, и только по имени продукта; ниже High — отчёт', async () => {
+  const similar = match('spring-core', '7.0.8', 'CVE-2026-59283', 'Critical', byCpe('cpe:2.3:a:vmware:spring_framework:*:*:*:*:*:*:*:*'));
   await on({ answer: { matches: [similar] } }, async (root) => {
     const answer = await audited(root);
-    assert.equal(answer.code, 0, answer.output);
-    assert.match(answer.output, /похожему имени: 1[\s\S]*CVE-2016-5425/);
+    assert.equal(answer.code, 1, answer.output);
+    assert.match(answer.output, /только по имени продукта: 1[\s\S]*CVE-2026-59283/);
+    assert.match(answer.output, /не пройден: уровня High и выше — 1, из них только по имени продукта — 1/);
+    assert.match(answer.output, /запись ignore в \.grype\.yaml/);
   });
-  await on({ answer: { matches: [similar, match('spring-boot-security', '4.0.8', 'GHSA-qrf8-rpgm-gx6r', 'High', direct)] } }, async (root) => {
+  await on({ answer: { matches: [match('spring-boot-security', '4.0.8', 'GHSA-qrf8-rpgm-gx6r', 'High', direct)] } }, async (root) => {
     const answer = await audited(root);
     assert.equal(answer.code, 1, answer.output);
     assert.match(answer.output, /spring-boot-security\s+4\.0\.8\s+9\.9\.9\s+GHSA-qrf8-rpgm-gx6r\s+High/);
-    assert.match(answer.output, /не пройден: уровня High и выше — 1/);
+    assert.match(answer.output, /High и выше — 1, из них только по имени продукта — 0/);
   });
+  await on({ answer: { matches: [match('postgresql', '42.7.15', 'CVE-2017-8806', 'Medium', byCpe('cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*'))] } }, async (root) => {
+    const answer = await audited(root);
+    assert.equal(answer.code, 0, answer.output);
+    assert.match(answer.output, /CVE-2017-8806/);
+  });
+});
+
+// REQ-DEPS-012
+test('повтор уязвимости под номером CVE не печатается второй раз, расхождение уровней печатается', () => {
+  const tomcat = byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*');
+  const answer = sorted({
+    matches: [
+      match('core', '1', 'GHSA-1', 'Critical', direct, also('CVE-1')),
+      match('core', '1', 'CVE-1', 'Critical', tomcat),
+      match('el', '1', 'CVE-1', 'Critical', tomcat),
+      match('core', '1', 'GHSA-2', 'Low', direct, also('CVE-2')),
+      match('core', '1', 'CVE-2', 'Critical', tomcat),
+      match('el', '1', 'CVE-2', 'Critical', tomcat),
+    ],
+  });
+  assert.deepEqual(answer.similar.map((one) => `${one.name} ${one.id}`), ['el CVE-2']);
+  assert.deepEqual(answer.disputed.map((one) => `${one.name} ${one.id} ${one.own} ${one.ownSeverity}`), ['core CVE-2 GHSA-2 Low']);
+  assert.deepEqual(answer.blocking.map((one) => `${one.name} ${one.id}`), ['core GHSA-1', 'el CVE-2']);
+});
+
+// REQ-DEPS-012
+test('полная запись ignore исключает уязвимость этой библиотеки под всеми номерами и печатается с причиной', async () => {
+  const rule = { vulnerability: 'GHSA-1', reason: 'не вызывается:\n  задача X-1', package: { name: 'core', version: '1' } };
+  const cpe = byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*');
+  const ignoredMatches = [match('core', '1', 'GHSA-1', 'Critical', direct, { ...also('CVE-1'), ...under({ package: { type: 'java-archive' } }, rule) })];
+  await on({ answer: { matches: [match('core', '1', 'CVE-1', 'Critical', cpe)], ignoredMatches } }, async (root) => {
+    const answer = await audited(root);
+    assert.equal(answer.code, 0, answer.output);
+    assert.match(answer.output, /GHSA-1\s+Critical\s+не вызывается: задача X-1\n/);
+  });
+  assert.deepEqual(sorted({ matches: [match('el', '1', 'CVE-1', 'Critical', cpe)], ignoredMatches }).blocking.map((one) => one.name), ['el']);
+});
+
+// REQ-DEPS-012
+test('запись ignore без уязвимости, точного имени, версии или причины — код 2 с названием недостающего', async () => {
+  const whole = { vulnerability: 'GHSA-1', reason: 'причина', package: { name: 'log4j-core', version: '2.14.1' } };
+  for (const [rule, missing] of [
+    [{ package: { type: 'java-archive' } }, /хватает уязвимости, точного имени библиотеки, версии, причины/],
+    [{ ...whole, package: undefined }, /хватает точного имени библиотеки, версии\n/],
+    [{ ...whole, package: { ...whole.package, name: 'log4j.*' } }, /хватает точного имени библиотеки\n/],
+    [{ ...whole, package: { name: 'log4j-core' } }, /хватает версии\n/],
+    [{ ...whole, vulnerability: '' }, /хватает уязвимости\n/],
+    [{ ...whole, reason: ' ' }, /хватает причины\n/],
+  ]) {
+    await on({ answer: { matches: [], ignoredMatches: [match('log4j-core', '2.14.1', 'GHSA-1', 'Critical', direct, under(rule))] } }, async (root) => {
+      const answer = await audited(root);
+      assert.equal(answer.code, 2, answer.output);
+      assert.match(answer.output, /log4j-core 2\.14\.1 GHSA-1: не хватает /);
+      assert.match(answer.output, missing);
+    });
+  }
+  const minor = sorted({ ignoredMatches: [match('log4j-core', '2.14.1', 'GHSA-2', 'Medium', direct, under({}))] });
+  assert.deepEqual(minor.vague, []);
 });
 
 // REQ-DEPS-012
@@ -155,7 +279,7 @@ test('CPE, объявленный для Maven с именем этой библ
     ignoredMatches: [match('one', '1', 'CVE-2', 'High', direct)],
   });
   assert.deepEqual(answer.exact.map((one) => one.id), ['CVE-2026-134841', 'CVE-2026-134847']);
-  assert.deepEqual(answer.blocking.map((one) => one.id), ['CVE-2026-134841']);
+  assert.deepEqual(answer.blocking.map((one) => one.id), ['CVE-2026-134841', 'CVE-1']);
   assert.deepEqual(answer.similar.map((one) => one.id), ['CVE-1', 'CVE-2017-8806']);
   assert.deepEqual(answer.ignored.map((one) => one.id), ['CVE-2']);
 });
@@ -177,7 +301,7 @@ test('перечень Maven читается с классификатором,
 
 // REQ-DEPS-012
 test('знаки версии, особые для CPE и purl, экранируются', () => {
-  const [one] = withCoordinates({}, [{ group: 'g', artifact: 'a', version: '1.0+build', sum: 'x' }]).components;
+  const [one] = withCoordinates({}, [{ group: 'g', artifact: 'a', version: '1.0+build' }]).components;
   assert.equal(one.cpe, 'cpe:2.3:a:g:a:1.0\\+build:*:*:*:*:*:*:*');
   assert.equal(one.purl, 'pkg:maven/g/a@1.0%2Bbuild');
 });

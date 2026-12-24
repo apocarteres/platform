@@ -16,6 +16,7 @@ const maven = path.resolve(packageRoot, '..', '..', 'mvnw');
 const VULNERABLE = [
   ['org.springframework.boot', 'spring-boot-security', '4.0.8'],
   ['org.postgresql', 'postgresql', '42.7.14'],
+  ['org.springframework', 'spring-core', '7.0.8'],
 ];
 
 function pom(dependencies) {
@@ -48,7 +49,7 @@ ${dependencies.map(([group, artifact, version]) => `    <dependency>
 }
 
 // REQ-DEPS-011, REQ-QUALITY-014
-test('аудит собранной службы отказывает на заведомо уязвимых spring-boot-security 4.0.8 и драйвере PostgreSQL 42.7.14', async () => {
+test('аудит собранной службы отказывает на заведомо уязвимых spring-boot-security 4.0.8, драйвере PostgreSQL 42.7.14 и spring-core 7.0.8', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'audit-live-'));
   try {
     await writeFile(path.join(root, 'pom.xml'), pom(VULNERABLE));
@@ -57,9 +58,10 @@ test('аудит собранной службы отказывает на за�
       .then(({ stdout, stderr }) => ({ code: 0, output: `${stdout}${stderr}` }),
         (failure) => ({ code: failure.code, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}` }));
     assert.equal(answer.code, 1, answer.output);
-    const exact = answer.output.split('Уязвимости по координатам Maven')[1] ?? '';
+    const [exact, similar = ''] = (answer.output.split('Уязвимости по координатам Maven')[1] ?? '').split('Совпадения только по имени продукта');
     assert.match(exact, /spring-boot-security\s+4\.0\.8\s.*\s(High|Critical)\n/, answer.output);
     assert.match(exact, /postgresql\s+42\.7\.14\s.*CVE-2026-134841\s+High\n/, answer.output);
+    assert.match(similar, /spring-core\s+7\.0\.8\s.*CVE-2026-59283\s+Critical\n/, answer.output);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

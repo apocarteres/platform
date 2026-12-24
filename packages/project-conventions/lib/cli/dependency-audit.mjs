@@ -1,11 +1,17 @@
 import path from 'node:path';
-import { NotAudited, auditDependencies } from '../dependency-audit.mjs';
+import { auditDependencies } from '../dependency-audit.mjs';
 
 const COLUMNS = [['БИБЛИОТЕКА', 'name'], ['ВЕРСИЯ', 'version'], ['ИСПРАВЛЕНО В', 'fixed'], ['УЯЗВИМОСТЬ', 'id'], ['УРОВЕНЬ', 'severity']];
 
-function table(findings) {
-  const rows = [COLUMNS.map(([title]) => title), ...findings.map((one) => COLUMNS.map(([, key]) => one[key] || '—'))];
-  const widths = COLUMNS.map((_, column) => Math.max(...rows.map((row) => row[column].length)));
+// REQ-DEPS-012
+const DISPUTED = [...COLUMNS, ['ЗАПИСЬ БИБЛИОТЕКИ', 'own'], ['ЕЁ УРОВЕНЬ', 'ownSeverity']];
+
+// REQ-DEPS-012
+const EXCLUDED = [...COLUMNS, ['ПРИЧИНА', 'reason']];
+
+function table(findings, columns = COLUMNS) {
+  const rows = [columns.map(([title]) => title), ...findings.map((one) => columns.map(([, key]) => one[key] || '—'))];
+  const widths = columns.map((_, column) => Math.max(...rows.map((row) => row[column].length)));
   return rows.map((row) => `  ${row.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd()}`).join('\n');
 }
 
@@ -20,28 +26,40 @@ export async function dependencyAudit(root, parsed) {
       maven: parsed.values.get('--maven') ?? null,
     });
   } catch (failure) {
-    if (!(failure instanceof NotAudited)) throw failure;
     console.error(`Аудит зависимостей не выполнен: ${failure.message}`);
     process.exitCode = 2;
     return;
   }
   console.log(`Аудит зависимостей: ${path.relative(root, result.jar)}, библиотек ${result.libraries.length}, координаты Maven известны у всех.`);
-  if (result.similar.length > 0) {
-    console.log(`Совпадения по похожему имени: ${result.similar.length}. Набор они не роняют, каждое разбирается по описанию уязвимости:`);
-    console.log(table(result.similar));
-  }
-  if (result.ignored.length > 0) {
-    console.log(`Исключено настройкой сканера: ${result.ignored.length}.`);
-    console.log(table(result.ignored));
-  }
+  console.log(`База уязвимостей от ${result.base ?? 'неизвестной даты: сканер её не назвал'}.`);
   if (result.exact.length > 0) {
     console.log(`Уязвимости по координатам Maven: ${result.exact.length}.`);
     console.log(table(result.exact));
   }
+  if (result.similar.length > 0) {
+    console.log(`Совпадения только по имени продукта: ${result.similar.length}. Уязвимость может быть и в самой библиотеке, и в другом продукте — решает её описание:`);
+    console.log(table(result.similar));
+  }
+  if (result.disputed.length > 0) {
+    console.log(`Уровень High и выше только по имени продукта, запись самой библиотеки ставит ниже: ${result.disputed.length}. Набор они не роняют:`);
+    console.log(table(result.disputed, DISPUTED));
+  }
+  if (result.ignored.length > 0) {
+    console.log(`Исключено настройкой сканера: ${result.ignored.length}.`);
+    console.log(table(result.ignored, EXCLUDED));
+  }
+  if (result.vague.length > 0) {
+    console.error('Аудит зависимостей не выполнен: настройка сканера скрывает уязвимость уровня High или выше, не назвав её полностью. Нужна запись ignore в .grype.yaml: уязвимость, точное имя и версия библиотеки, причина (REQ-DEPS-012):');
+    for (const one of result.vague) console.error(`- ${one.name} ${one.version} ${one.id}: не хватает ${one.missing.join(', ')}`);
+    process.exitCode = 2;
+    return;
+  }
   if (result.blocking.length > 0) {
-    console.error(`Аудит зависимостей не пройден: уровня High и выше — ${result.blocking.length}.`);
+    const similar = result.blocking.filter((one) => result.similar.includes(one)).length;
+    console.error(`Аудит зависимостей не пройден: уровня High и выше — ${result.blocking.length}, из них только по имени продукта — ${similar}.`);
+    if (similar > 0) console.error('Совпадение о другом продукте исключает запись ignore в .grype.yaml: уязвимость, имя и версия библиотеки, причина (REQ-DEPS-012).');
     process.exitCode = 1;
     return;
   }
-  console.log('Уязвимостей уровня High и выше по координатам Maven нет.');
+  console.log('Уязвимостей уровня High и выше нет ни по координатам Maven, ни по имени продукта, кроме исключённых с причиной.');
 }

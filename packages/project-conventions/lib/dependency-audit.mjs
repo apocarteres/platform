@@ -80,23 +80,28 @@ async function resolvedArtifacts(directory, maven, scratch) {
     if (failure.code === 'ENOENT') throw new NotAudited(`${command} не найден: перечень зависимостей составляет Maven`);
     throw new NotAudited(`Maven не составил перечень зависимостей:\n${lastLines(`${failure.stdout ?? ''}${failure.stderr ?? ''}`)}`);
   }
-  return listedArtifacts(await readFile(list, 'utf8'));
+  return listedArtifacts(await readFile(list, 'utf8').catch(() => {
+    throw new NotAudited('Maven завершился без ошибки, но перечня зависимостей не записал: возможно, его отключает mdep.skip в .mvn/maven.config или в pom.xml');
+  }));
 }
 
 // REQ-DEPS-011
 export async function identify(libraries, artifacts) {
   const bySum = new Map();
-  for (const one of artifacts) bySum.set(sum(await readFile(one.file)), one);
-  const known = [];
+  for (const one of artifacts) {
+    const content = sum(await readFile(one.file));
+    bySum.set(content, [...bySum.get(content) ?? [], one]);
+  }
+  const known = new Map();
   const unknown = [];
   for (const library of libraries) {
     const own = PUT_BY_SPRING_BOOT.exec(library.name);
-    const artifact = bySum.get(library.sum)
-      ?? (own === null ? undefined : { group: 'org.springframework.boot', artifact: own[1], version: own[2] });
-    if (artifact === undefined) unknown.push(library.name);
-    else known.push({ ...library, group: artifact.group, artifact: artifact.artifact, version: artifact.version });
+    const same = bySum.get(library.sum)
+      ?? (own === null ? [] : [{ group: 'org.springframework.boot', artifact: own[1], version: own[2] }]);
+    if (same.length === 0) unknown.push(library.name);
+    for (const { group, artifact, version } of same) known.set(`${group}:${artifact}:${version}`, { group, artifact, version });
   }
-  return { known, unknown };
+  return { known: [...known.values()], unknown };
 }
 
 // REQ-DEPS-012
@@ -115,7 +120,7 @@ export function withCoordinates(bill, libraries) {
     components: [
       ...(bill.components ?? []),
       ...libraries.map((one) => ({
-        'bom-ref': `maven-${one.sum}`,
+        'bom-ref': `maven-${one.group}:${one.artifact}:${one.version}`,
         type: 'library',
         group: one.group,
         name: one.artifact,
@@ -153,22 +158,74 @@ function findingOf(match) {
   };
 }
 
+function keyOf(one, id = one.id) {
+  return `${one.name} ${one.version} ${id}`;
+}
+
 function distinct(findings) {
   const seen = new Map();
-  for (const one of findings) seen.set(`${one.name} ${one.version} ${one.id}`, one);
+  for (const one of findings) seen.set(keyOf(one), one);
   return [...seen.values()].sort((left, right) => SEVERITIES.indexOf(right.severity) - SEVERITIES.indexOf(left.severity)
     || left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
 }
 
+function isBlocking(finding) {
+  return SEVERITIES.indexOf(finding.severity) >= THRESHOLD;
+}
+
+// REQ-DEPS-012
+function missingIn(rule, { name, version }) {
+  return [
+    ['уязвимости', Boolean(rule.vulnerability)],
+    ['точного имени библиотеки', rule.package?.name === name],
+    ['версии', rule.package?.version === version],
+    ['причины', Boolean(rule.reason?.trim())],
+  ].filter(([, named]) => !named).map(([part]) => part);
+}
+
+// REQ-DEPS-012
+function exclusionOf(match) {
+  const finding = findingOf(match);
+  const rules = (match.appliedIgnoreRules ?? []).map((rule) => ({ reason: rule.reason, missing: missingIn(rule, finding) }))
+    .sort((left, right) => left.missing.length - right.missing.length);
+  const [closest = { missing: missingIn({}, finding) }] = rules;
+  return { ...finding, reason: closest.reason?.trim().replace(/\s+/g, ' '), missing: closest.missing };
+}
+
+// REQ-DEPS-012
+function numbersOf(match) {
+  return [match.vulnerability.id, ...(match.relatedVulnerabilities ?? []).map((related) => related.id)];
+}
+
+// REQ-DEPS-012
+function byEveryNumber(matches) {
+  const found = new Map();
+  for (const match of matches) {
+    const one = findingOf(match);
+    for (const id of numbersOf(match)) found.set(keyOf(one, id), one);
+  }
+  return found;
+}
+
 // REQ-DEPS-012
 export function sorted({ matches = [], ignoredMatches = [] }) {
-  const exact = distinct(matches.filter(isExact).map(findingOf));
-  const known = new Set(exact.map((one) => `${one.name} ${one.version} ${one.id}`));
+  const own = matches.filter(isExact);
+  const exact = distinct(own.map(findingOf));
+  const similar = distinct(matches.filter((match) => !isExact(match)).map(findingOf));
+  const ignored = distinct(ignoredMatches.map(exclusionOf));
+  const reported = byEveryNumber(own);
+  const excluded = byEveryNumber(ignoredMatches.filter((match) => isExact(match) && exclusionOf(match).missing.length === 0));
+  const refused = new Set(own.filter((match) => isBlocking(findingOf(match))).flatMap(numbersOf));
+  const alone = similar.filter((one) => !reported.has(keyOf(one)) && !excluded.has(keyOf(one)) && !refused.has(one.id));
+  const disputed = similar.filter(isBlocking).map((one) => ({ ...one, record: reported.get(keyOf(one)) }))
+    .filter(({ record }) => record !== undefined && !isBlocking(record));
   return {
     exact,
-    similar: distinct(matches.filter((match) => !isExact(match)).map(findingOf)).filter((one) => !known.has(`${one.name} ${one.version} ${one.id}`)),
-    ignored: distinct(ignoredMatches.map(findingOf)),
-    blocking: exact.filter((one) => SEVERITIES.indexOf(one.severity) >= THRESHOLD),
+    similar: alone,
+    disputed: disputed.map(({ record, ...one }) => ({ ...one, own: record.id, ownSeverity: record.severity })),
+    ignored,
+    vague: ignored.filter((one) => isBlocking(one) && one.missing.length > 0),
+    blocking: [...exact, ...alone].filter(isBlocking),
   };
 }
 
@@ -188,12 +245,21 @@ async function scan(scanner, directory, subject, format) {
 }
 
 // REQ-DEPS-011
+function readable(subject, archive) {
+  try {
+    return nestedLibraries(archive);
+  } catch (failure) {
+    throw new NotAudited(`${subject}: jar не читается: ${failure.message}`);
+  }
+}
+
+// REQ-DEPS-011
 export async function auditDependencies(directory, { jar = null, maven = null, scanner = 'grype' } = {}) {
   const subject = jar ?? await builtJar(directory);
   const archive = await readFile(subject).catch(() => {
     throw new NotAudited(`${subject}: файла нет`);
   });
-  const libraries = nestedLibraries(archive);
+  const libraries = readable(subject, archive);
   if (libraries.length === 0) throw new NotAudited(`${subject}: вложенных библиотек нет — это не исполняемый jar службы`);
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'dependency-audit-'));
   try {
@@ -204,7 +270,9 @@ export async function auditDependencies(directory, { jar = null, maven = null, s
     }
     const bill = path.join(scratch, 'bill.cdx.json');
     await writeFile(bill, JSON.stringify(withCoordinates(await scan(scanner, directory, subject, 'cyclonedx-json'), known)));
-    return { jar: subject, libraries: known, ...sorted(await scan(scanner, directory, `sbom:${bill}`, 'json')) };
+    const answer = await scan(scanner, directory, `sbom:${bill}`, 'json');
+    if (!Array.isArray(answer.matches)) throw new NotAudited('Сканер ответил без перечня находок');
+    return { jar: subject, libraries, base: answer.descriptor?.db?.status?.built ?? null, ...sorted(answer) };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

@@ -77,6 +77,19 @@ node_modules/.bin/conventions release satisfy <обязательство> --tic
 node_modules/.bin/conventions release defer <обязательство> --reason "<причина>"
 ```
 
+Аудит зависимостей сервера — часть `verify` (`REQ-DEPS-011`). Он сверяет
+собранный jar с базой уязвимостей; `grype` закрепляется в `mise.toml`, а
+задача зовётся после сборки:
+
+```toml
+[tasks.backend-audit]
+depends = ["backend-build"]
+run = "node_modules/.bin/conventions dependency-audit"
+```
+
+Модуль Java не в корне называет ключ `--dir`. Код 1 — найдена уязвимость
+уровня High или выше, код 2 — проверка не выполнена.
+
 ## Обновление версии ядра
 
 Отдельным изменением: сменить закреплённую версию, поставить артефакты,

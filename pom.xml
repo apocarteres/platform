@@ -51,9 +51,8 @@
     <spring-boot.version>4.0.10</spring-boot.version>
     <!-- REQ-DEPS-005, CORE-SEC-014 -->
     <tomcat.version>11.0.30</tomcat.version>
-    <!-- REQ-DEPS-005: GHSA-q4xh-88c3-wmh7, GHSA-gx83-3vf8-gh7j, GHSA-wjgm-6hv5-3cvf -->
-    <jackson.version>3.1.7</jackson.version>
-    <jackson2.version>2.21.7</jackson2.version>
+    <!-- REQ-DEPS-005, PLT-17 -->
+    <postgresql.version>42.7.15</postgresql.version>
     <spring-modulith.version>2.0.7</spring-modulith.version>
     <archunit.version>1.4.1</archunit.version>
     <!-- REQ-QUALITY-002 -->
@@ -78,20 +77,11 @@
         <artifactId>tomcat-embed-websocket</artifactId>
         <version>${tomcat.version}</version>
       </dependency>
-      <!-- REQ-DEPS-005: наборы Jackson раньше spring-boot-dependencies — при импорте побеждает первый -->
+      <!-- REQ-DEPS-005 -->
       <dependency>
-        <groupId>tools.jackson</groupId>
-        <artifactId>jackson-bom</artifactId>
-        <version>${jackson.version}</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson</groupId>
-        <artifactId>jackson-bom</artifactId>
-        <version>${jackson2.version}</version>
-        <type>pom</type>
-        <scope>import</scope>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgresql.version}</version>
       </dependency>
       <dependency>
         <groupId>org.springframework.modulith</groupId>

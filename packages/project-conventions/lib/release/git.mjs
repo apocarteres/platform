@@ -11,9 +11,16 @@ export function environmentWithoutGit(environment = process.env) {
 // CORE-OPS-116
 export const OUTPUT_BUFFER = 256 * 1024 * 1024;
 
-async function git(root, args) {
-  const { stdout } = await run('git', ['-C', root, ...args], { env: environmentWithoutGit(), maxBuffer: OUTPUT_BUFFER });
+async function git(root, args, env = {}) {
+  const { stdout } = await run('git', ['-C', root, ...args], { env: { ...environmentWithoutGit(), ...env }, maxBuffer: OUTPUT_BUFFER });
   return stdout.trim();
+}
+
+// REQ-RELEASE-005
+function taggerIdentity(environment = process.env) {
+  return Object.fromEntries(['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']
+    .filter((name) => environment[name] !== undefined)
+    .map((name) => [name, environment[name]]));
 }
 
 // REQ-BUILD-012
@@ -101,12 +108,12 @@ export async function tagCommit(root, tag) {
 }
 
 export async function createTag(root, tag, commit, message) {
-  await git(root, ['tag', '-a', tag, commit, '-m', message]);
+  await git(root, ['tag', '-a', tag, commit, '-m', message], taggerIdentity());
 }
 
 // REQ-RELEASE-046
 export async function moveTag(root, tag, commit, message) {
-  await git(root, ['tag', '-f', '-a', tag, commit, '-m', message]);
+  await git(root, ['tag', '-f', '-a', tag, commit, '-m', message], taggerIdentity());
 }
 
 // REQ-STORE-011

@@ -7,13 +7,13 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.core.Version;
 import tools.jackson.databind.json.JsonMapper;
 
-// REQ-DEPS-004, REQ-DEPS-005
+// REQ-DEPS-004
 class JacksonVersionTest {
 
-  private static final Version FIXED = new Version(3, 1, 6, null, "tools.jackson.core", "jackson-databind");
+  private static final Version FIXED = new Version(3, 1, 8, null, "tools.jackson.core", "jackson-databind");
 
   @Test
-  @DisplayName("В сборку попадает jackson-databind не ниже исправленного 3.1.6, а не версия Spring Boot 4.0.8")
+  @DisplayName("В сборку попадает jackson-databind не ниже 3.1.8 — версии Spring Boot 4.0.10")
   void databindIsTheFixedOne() {
     Version resolved = JsonMapper.builder().build().version();
     assertThat(resolved.compareTo(FIXED)).as("разрешённая версия %s", resolved).isGreaterThanOrEqualTo(0);

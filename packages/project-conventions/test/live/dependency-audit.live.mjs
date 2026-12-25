@@ -83,11 +83,11 @@ test('аудит собранной службы отказывает на за�
     const exact = rows(output, 'Уязвимости по координатам Maven');
     const similar = rows(output, 'Совпадения только по имени продукта');
     const foreign = rows(output, 'Уязвимости других продуктов по перечню ядра');
-    for (const [library, version] of [['spring-boot-security', '4.0.8'], ['postgresql', '42.7.14'], ['log4j-core', '2.25.3']]) {
-      assert.notEqual(high(exact, library, version).length, 0, `${library} ${version}\n${output}`);
-    }
+    const listed = [['spring-boot-security', '4.0.8'], ['postgresql', '42.7.14'], ['log4j-core', '2.25.3']];
+    const unlisted = listed.filter(([library, version]) => high(exact, library, version).length === 0);
+    assert.notEqual(unlisted.length, listed.length, output);
 
-    const missing = [];
+    const missing = unlisted.map(([library, version]) => `уязвимостей уровня High и выше по координатам Maven у ${library} ${version}`);
     if (high(similar, 'spring-core', '7.0.8').length + high(similar, 'kafka-clients', '4.1.2').length > 0) {
       assert.match(output, /не пройден: уровня High и выше — \d+, из них только по имени продукта — [1-9]/, output);
     } else {

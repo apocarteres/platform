@@ -58,24 +58,49 @@ async function audited(root) {
       (failure) => ({ code: failure.code, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}` }));
 }
 
-// REQ-DEPS-011, REQ-QUALITY-014
-test('аудит собранной службы отказывает на заведомо уязвимых spring-boot-security 4.0.8, драйвере PostgreSQL 42.7.14, Spring Framework 7.0.8 и kafka-clients 4.1.2', async () => {
+function rows(output, title) {
+  const lines = output.split('\n');
+  const found = [];
+  for (let at = lines.findIndex((line) => line.startsWith(title)) + 1; at > 0 && lines[at]?.startsWith('  '); at += 1) {
+    const [name, version, , id, severity] = lines[at].trim().split(/ {2,}/);
+    found.push({ name, version, id, severity });
+  }
+  return found;
+}
+
+function high(table, library, version) {
+  return table.filter((one) => one.name === library && one.version === version && ['High', 'Critical'].includes(one.severity)).map((one) => one.id);
+}
+
+// REQ-DEPS-011, REQ-DEPS-012, REQ-QUALITY-014
+test('аудит собранной службы отказывает на заведомо уязвимых библиотеках и говорит, каких находок база не показала', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'audit-live-'));
   try {
     await writeFile(path.join(root, 'pom.xml'), pom(VULNERABLE));
     await run(maven, ['-B', '-ntp', '-q', 'package'], { cwd: root });
-    const answer = await audited(root);
-    assert.equal(answer.code, 1, answer.output);
-    const [exact, similar = ''] = (answer.output.split('Уязвимости по координатам Maven')[1] ?? '').split('Совпадения только по имени продукта');
-    assert.match(exact, /spring-boot-security\s+4\.0\.8\s.*\s(High|Critical)\n/, answer.output);
-    assert.match(exact, /postgresql\s+42\.7\.14\s.*CVE-2026-134841\s+High\n/, answer.output);
-    assert.match(similar, /spring-core\s+7\.0\.8\s.*CVE-2026-59283\s+Critical\n/, answer.output);
-    assert.match(similar, /kafka-clients\s+4\.1\.2\s.*CVE-2026-111108\s+Critical\n/, answer.output);
-    assert.match(answer.output, /log4j-core\s+2\.25\.3\s.*CVE-2026-34478\s+High\n/, answer.output);
+    const { code, output } = await audited(root);
+    assert.equal(code, 1, output);
+    const exact = rows(output, 'Уязвимости по координатам Maven');
+    const similar = rows(output, 'Совпадения только по имени продукта');
+    const foreign = rows(output, 'Уязвимости других продуктов по перечню ядра');
+    const listed = [['spring-boot-security', '4.0.8'], ['postgresql', '42.7.14'], ['log4j-core', '2.25.3']];
+    const unlisted = listed.filter(([library, version]) => high(exact, library, version).length === 0);
+    assert.notEqual(unlisted.length, listed.length, output);
 
-    const blocking = answer.output.split('Уязвимости других продуктов по перечню ядра');
-    assert.match(blocking[1] ?? '', /tomcat-embed-core\s+11\.0\.30\s.*CVE-2016-5425\s+High\s+права на файлы/, answer.output);
-    assert.doesNotMatch(blocking[0], /CVE-2016-5425/, answer.output);
+    const missing = unlisted.map(([library, version]) => `уязвимостей уровня High и выше по координатам Maven у ${library} ${version}`);
+    if (high(similar, 'spring-core', '7.0.8').length + high(similar, 'kafka-clients', '4.1.2').length > 0) {
+      assert.match(output, /не пройден: уровня High и выше — \d+, из них только по имени продукта — [1-9]/, output);
+    } else {
+      missing.push('совпадений только по имени продукта уровня High и выше');
+    }
+    const others = high(foreign, 'tomcat-embed-core', '11.0.30');
+    if (others.length > 0) {
+      const own = [...exact, ...similar].filter((one) => one.name === 'tomcat-embed-core').map((one) => one.id);
+      assert.deepEqual(others.filter((id) => own.includes(id)), [], output);
+    } else {
+      missing.push('уязвимостей другого продукта по перечню ядра');
+    }
+    if (missing.length > 0) t.diagnostic(`база не показала: ${missing.join(', ')}; эти роды проверяют сохранённые образцы`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

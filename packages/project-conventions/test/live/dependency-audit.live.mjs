@@ -58,34 +58,49 @@ async function audited(root) {
       (failure) => ({ code: failure.code, output: `${failure.stdout ?? ''}${failure.stderr ?? ''}` }));
 }
 
-// REQ-DEPS-011, REQ-QUALITY-014
-test('аудит собранной службы отказывает на заведомо уязвимых spring-boot-security 4.0.8, драйвере PostgreSQL 42.7.14, Spring Framework 7.0.8 и kafka-clients 4.1.2', async (t) => {
+function rows(output, title) {
+  const lines = output.split('\n');
+  const found = [];
+  for (let at = lines.findIndex((line) => line.startsWith(title)) + 1; at > 0 && lines[at]?.startsWith('  '); at += 1) {
+    const [name, version, , id, severity] = lines[at].trim().split(/ {2,}/);
+    found.push({ name, version, id, severity });
+  }
+  return found;
+}
+
+function high(table, library, version) {
+  return table.filter((one) => one.name === library && one.version === version && ['High', 'Critical'].includes(one.severity)).map((one) => one.id);
+}
+
+// REQ-DEPS-011, REQ-DEPS-012, REQ-QUALITY-014
+test('аудит собранной службы отказывает на заведомо уязвимых библиотеках и говорит, каких находок база не показала', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'audit-live-'));
   try {
     await writeFile(path.join(root, 'pom.xml'), pom(VULNERABLE));
     await run(maven, ['-B', '-ntp', '-q', 'package'], { cwd: root });
-    const answer = await audited(root);
-    assert.equal(answer.code, 1, answer.output);
-    const [listed, others = ''] = (answer.output.split('Уязвимости по координатам Maven')[1] ?? '').split('Уязвимости других продуктов по перечню ядра');
-    const [exact, similar = ''] = listed.split('Совпадения только по имени продукта');
-    const coordinates = exact;
-    const blocking = (section, library, version) => new RegExp(`^\\s+${library}\\s+${version.replaceAll('.', '\\.')}\\s.*\\s(High|Critical)$`, 'm').test(section);
-    assert.ok(blocking(exact, 'spring-boot-security', '4.0.8'), answer.output);
-    assert.ok(blocking(exact, 'postgresql', '42.7.14'), answer.output);
-    assert.ok(blocking(exact, 'log4j-core', '2.25.3'), answer.output);
+    const { code, output } = await audited(root);
+    assert.equal(code, 1, output);
+    const exact = rows(output, 'Уязвимости по координатам Maven');
+    const similar = rows(output, 'Совпадения только по имени продукта');
+    const foreign = rows(output, 'Уязвимости других продуктов по перечню ядра');
+    for (const [library, version] of [['spring-boot-security', '4.0.8'], ['postgresql', '42.7.14'], ['log4j-core', '2.25.3']]) {
+      assert.notEqual(high(exact, library, version).length, 0, `${library} ${version}\n${output}`);
+    }
 
-    const seen = [];
-    if (blocking(similar, 'spring-core', '7.0.8') || blocking(similar, 'kafka-clients', '4.1.2')) {
-      assert.match(answer.output, /не пройден: уровня High и выше — \d+, из них только по имени продукта — [1-9]/, answer.output);
+    const missing = [];
+    if (high(similar, 'spring-core', '7.0.8').length + high(similar, 'kafka-clients', '4.1.2').length > 0) {
+      assert.match(output, /не пройден: уровня High и выше — \d+, из них только по имени продукта — [1-9]/, output);
     } else {
-      seen.push('совпадений только по имени продукта уровня High и выше');
+      missing.push('совпадений только по имени продукта уровня High и выше');
     }
-    if (/^\s+tomcat-embed-core\s+11\.0\.30\s.*\s(High|Critical)\s+права на файлы/m.test(others)) {
-      assert.doesNotMatch(coordinates, /tomcat-embed-core/, answer.output);
+    const others = high(foreign, 'tomcat-embed-core', '11.0.30');
+    if (others.length > 0) {
+      const own = [...exact, ...similar].filter((one) => one.name === 'tomcat-embed-core').map((one) => one.id);
+      assert.deepEqual(others.filter((id) => own.includes(id)), [], output);
     } else {
-      seen.push('уязвимостей другого продукта по перечню ядра');
+      missing.push('уязвимостей другого продукта по перечню ядра');
     }
-    if (seen.length > 0) t.diagnostic(`база не показала: ${seen.join(', ')}; эти роды проверяют сохранённые образцы`);
+    if (missing.length > 0) t.diagnostic(`база не показала: ${missing.join(', ')}; эти роды проверяют сохранённые образцы`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

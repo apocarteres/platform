@@ -35,9 +35,9 @@ case "$*" in *service/pom.xml*) cp "$2" "${root}/example.xml";; esac
       .then(() => null, (error) => error);
     assert.equal(failure?.code, 2, failure?.stderr);
 
-    const bom = await readFile(path.join(CORE, 'platform-bom/pom.xml'), 'utf8');
-    const starters = [...bom.matchAll(/<artifactId>(platform-[a-z-]+)<\/artifactId>/g)].map(([, name]) => name)
-      .filter((name) => name !== 'platform-bom' && name !== 'platform-arch-rules');
+    const modules = [...(await readFile(path.join(CORE, 'pom.xml'), 'utf8')).matchAll(/<module>([^<]+)<\/module>/g)];
+    const starters = modules.map(([, name]) => name)
+      .filter((name) => !['platform-bom', 'platform-service-parent', 'platform-arch-rules'].includes(name));
     const example = await readFile(path.join(root, 'example.xml'), 'utf8');
     assert.ok(starters.length > 0);
     assert.deepEqual(starters.filter((name) => !example.includes(`<artifactId>${name}</artifactId>`)), []);

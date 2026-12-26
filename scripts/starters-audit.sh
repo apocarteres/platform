@@ -12,7 +12,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-starters="$(sed -n 's|.*<artifactId>\(platform-[a-z-]*\)</artifactId>.*|\1|p' "$ROOT_DIR/platform-bom/pom.xml" \
+starters="$(sed -n 's|.*<artifactId>\(platform-[a-z0-9-]*\)</artifactId>.*|\1|p' "$ROOT_DIR/platform-bom/pom.xml" \
   | grep -v -x -e platform-bom -e platform-arch-rules)"
 
 mkdir -p "$WORK/core" "$WORK/service"

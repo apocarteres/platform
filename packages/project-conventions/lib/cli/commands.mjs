@@ -151,7 +151,7 @@ export async function migrations(root, parsed, { usage, refuse }) {
     refuse(usage.migrations, 'назовите, что печатать: ключ --unreleased — переходы, которых нет ни в одном выпущенном выпуске');
     return;
   }
-  const found = await unreleasedMigrations(root, await readConfig(root));
+  const found = await unreleasedMigrations(root, await readConfig(root), { tag: parsed.values.get('--tag') ?? null });
   if (found.problems.length > 0) {
     console.error('Порядок развёртывания не выбран:');
     for (const problem of found.problems) console.error(`- ${problem}`);

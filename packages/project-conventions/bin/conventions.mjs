@@ -453,8 +453,10 @@ const USAGE = {
   unknown: 'conventions unknown --url <адрес сайта> [--timeout <с>]',
   attested: 'conventions attested [--commit <ref>] [--root <path>]'
     + '\n  Отвечает, есть ли расписка о пройденном verify на дерево кода коммита; без неё — отказ.',
-  migrations: 'conventions migrations --unreleased [--root <path>]'
-    + '\n  Печатает переходы базы, которых нет ни в одном выпущенном выпуске, и порядок развёртывания: order=switch или order=downtime.',
+  migrations: 'conventions migrations --unreleased [--tag <тег выпуска>] [--root <path>]'
+    + '\n  Печатает переходы базы, которых нет ни в одном выпущенном выпуске, и порядок развёртывания: order=switch или order=downtime.'
+    + '\n  Развёртываемый выпуск выпущенным не считается. Его тег называет --tag; без ключа при внешнем хранилище это тег на HEAD.'
+    + '\n  Что применено к базе среды, команда не знает: вернее всего сравнение с изменениями, применёнными к самой базе.',
   'static-check': 'conventions static-check --url <адрес сайта> --component <составляющая клиента> [--previous <путь>,<путь>] [--timeout <с>]',
   'upgrade-report': 'conventions upgrade-report --from X.Y.Z [--to X.Y.Z]',
   'jvm-args': 'conventions jvm-args --env <среда> --archive <путь> | --aot <путь>',
@@ -546,7 +548,7 @@ const SPEC = {
   health: { values: ['--url', '--timeout'] },
   unknown: { values: ['--url', '--timeout'] },
   'static-check': { values: ['--url', '--component', '--previous', '--timeout'] },
-  migrations: { flags: ['--unreleased'] },
+  migrations: { flags: ['--unreleased'], values: ['--tag'] },
   attested: { values: ['--commit'] },
   'upgrade-report': { values: ['--from', '--to'] },
   'jvm-args': { values: ['--env', '--archive', '--aot'] },

@@ -39,9 +39,27 @@ async function repository() {
       await writeFile(path.join(root, `docs/releases/RELEASE-2026-09-${released}.md`),
         `---\nid: RELEASE-2026-09-${released}\ntype: release\nstatus: ${status}\ncommit: ${commit}\n---\n\n# Выпуск\n`);
     },
+    async tag(name) {
+      await git('add', '-A');
+      await git('commit', '--quiet', '--allow-empty', '-m', 'состояние');
+      await this.mark(name);
+    },
+    mark: (name) => git('tag', '-a', name, '-m', name),
     stop: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+// REQ-STORE-001, REQ-STORE-019
+async function storeRepository() {
+  const one = await repository();
+  await writeFile(path.join(one.root, '.conventions.json'), JSON.stringify({
+    store: { kind: 'external', url: 'https://store.example.test', readKeyEnv: 'STORE_READ', idPattern: 'OPS-\\d+' },
+  }));
+  return one;
+}
+
+// REQ-DEPLOYMENT-029
+const order = async (root, options) => (await unreleasedMigrations(root, config(), options)).lines.at(-1);
 
 // REQ-DEPLOYMENT-026
 test('метка читается из первой непустой строки перехода', () => {
@@ -158,6 +176,70 @@ test('невыпущенные переходы печатаются с метк
     await one.migration('V4__bare.sql', null);
     assert.match((await unreleasedMigrations(one.root, config())).problems[0], /V4__bare\.sql: переход без метки — порядок развёртывания не выбрать/);
     assert.match((await unreleasedMigrations(one.root, {})).problems[0], /развёртывание без простоя не объявлено/);
+  } finally {
+    await one.stop();
+  }
+});
+
+// REQ-DEPLOYMENT-029, REQ-STORE-019
+test('при внешнем хранилище развёртываемый тег выпущенным не считается: breaking даёт простой и до тега, и после', async () => {
+  const one = await storeRepository();
+  try {
+    await one.migration('V1__stock.sql', 'additive');
+    await one.tag('2026.09.1');
+    await one.migration('V2__split.sql', 'breaking');
+    await one.release('in_progress');
+    assert.equal(await order(one.root), 'order=downtime', 'до тега');
+
+    await one.tag('2026.09.2');
+    assert.deepEqual((await unreleasedMigrations(one.root, config())).lines,
+      [`migration=${DIRECTORY}/V2__split.sql kind=breaking`, 'order=downtime'], 'после тега');
+  } finally {
+    await one.stop();
+  }
+});
+
+// REQ-DEPLOYMENT-029
+test('развёртываемый тег называется явно, когда HEAD ушёл дальше него, а несуществующий отвергается', async () => {
+  const one = await storeRepository();
+  try {
+    await one.migration('V1__stock.sql', 'additive');
+    await one.tag('2026.09.1');
+    await one.migration('V2__split.sql', 'breaking');
+    await one.tag('2026.09.2');
+    await one.release('in_progress');
+    assert.equal(await order(one.root), 'order=switch', 'коммит без тега: каждый тег считается вышедшим');
+    assert.equal(await order(one.root, { tag: '2026.09.2' }), 'order=downtime');
+    assert.match((await unreleasedMigrations(one.root, config(), { tag: '2026.09.9' })).problems[0], /тега выпуска 2026\.09\.9 нет/);
+  } finally {
+    await one.stop();
+  }
+});
+
+// REQ-DEPLOYMENT-029
+test('тег отменённого выпуска на том же коммите развёртываемое выпущенным не делает', async () => {
+  const one = await storeRepository();
+  try {
+    await one.migration('V1__stock.sql', 'additive');
+    await one.tag('2026.09.1');
+    await one.migration('V2__split.sql', 'breaking');
+    await one.tag('2026.09.2');
+    await one.mark('2026.09.3');
+    assert.equal(await order(one.root), 'order=downtime');
+    assert.equal(await order(one.root, { tag: '2026.09.3' }), 'order=downtime');
+  } finally {
+    await one.stop();
+  }
+});
+
+// REQ-DEPLOYMENT-029, REQ-RELEASE-034
+test('при файлах выпусков счёт по-прежнему ведут документы, а не тег на HEAD', async () => {
+  const one = await repository();
+  try {
+    await one.migration('V1__split.sql', 'breaking');
+    await one.release();
+    await one.mark('2026.09.1');
+    assert.equal(await order(one.root), 'order=switch');
   } finally {
     await one.stop();
   }

@@ -542,6 +542,13 @@ test('check называет долг временной совместимос�
     assert.equal(before.output, 'migration=db/V2__rename.sql kind=expand\norder=switch\n');
     await released(1);
     assert.equal((await conventions(root, 'migrations', '--unreleased')).output, 'order=switch\n');
+    await git('-C', root, 'tag', '2026.08.1');
+    // REQ-DEPLOYMENT-029
+    assert.equal((await conventions(root, 'migrations', '--unreleased', '--tag', '2026.08.1')).output,
+      'migration=db/V2__rename.sql kind=expand\norder=switch\n');
+    const unknown = await conventions(root, 'migrations', '--unreleased', '--tag', '2026.08.9');
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.output, /тега выпуска 2026\.08\.9 нет/);
     const waiting = await conventions(root, 'check');
     assert.match(waiting.output, /db\/V2__rename\.sql ждёт парного contract, остаётся выпусков 1/);
     assert.doesNotMatch(waiting.output, /просрочена/);

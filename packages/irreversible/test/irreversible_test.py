@@ -346,6 +346,38 @@ class CommandTests(unittest.TestCase):
         self.refused('003.xml', '--core-variable', 'CORE_ADDRESS', older, self.release({}, core='v3'),
                      CORE_ADDRESS=str(self.core.directory))
 
+    def pinned_releases(self, older, newer):
+        self.core_releases()
+        first = self.release({MASTER: self.master('classpath:platform/changelog/platform-one.yaml')}, core=older)
+        return first, self.release({}, core=newer)
+
+    def commit_of(self, tag):
+        return subprocess.run(['git', '-C', str(self.core.directory), 'rev-parse', f'{tag}^{{commit}}'],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_a_moved_core_tag_is_refused(self):
+        self.core_releases()
+        pin = self.commit_of('v2')
+        older = self.release({MASTER: self.master('classpath:platform/changelog/platform-one.yaml')}, core='v1')
+        newer = self.release({}, core=f'v2 {pin}')
+        subprocess.run(['git', '-C', str(self.core.directory), 'tag', '-f', 'v2', 'v1'], check=True, capture_output=True)
+        self.refused('тег ядра v2', '--core-variable', 'CORE_ADDRESS', older, newer, CORE_ADDRESS=str(self.core.directory))
+
+    def test_a_core_pinned_by_hash_is_read_and_one_without_is_said_once(self):
+        self.core_releases()
+        master = {MASTER: self.master('classpath:platform/changelog/platform-one.yaml')}
+        for older, newer, said in ((f'v1 {self.commit_of("v1")}', f'v2\n{self.commit_of("v2")}', 0), ('v1', 'v2', 1)):
+            with self.subTest(newer=newer):
+                run = self.run_check('--core-variable', 'CORE_ADDRESS', self.release(master, core=older),
+                                       self.release({}, core=newer), CORE_ADDRESS=str(self.core.directory))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn('platform-one/002.sql', run.stdout)
+                self.assertEqual(run.stderr.count('нет хеша'), said)
+
+    def test_a_core_hash_that_is_not_one_is_refused(self):
+        older, newer = self.pinned_releases('v1', 'v2 main')
+        self.refused('полный хеш', '--core-variable', 'CORE_ADDRESS', older, newer, CORE_ADDRESS=str(self.core.directory))
+
     def test_an_empty_core_version_is_refused(self):
         older = self.release({MASTER: self.master('classpath:platform/changelog/platform-one.yaml')}, core='')
         self.refused('.platform-version', older, self.release({}, core=''))

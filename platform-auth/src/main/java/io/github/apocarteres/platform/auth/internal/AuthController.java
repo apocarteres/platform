@@ -170,7 +170,7 @@ class AuthController {
   ResponseEntity<Void> changePassword(@RequestBody PasswordChange body, HttpServletRequest request) {
     UUID id = CurrentAccount.id().orElseThrow(() -> new AuthRefused(AuthRefused.CREDENTIALS, "Вход не выполнен"));
     HttpSession session = request.getSession(false);
-    auth.changePassword(id, body.current(), body.password(), session == null ? null : session.getId());
+    auth.changePassword(id, body.current(), body.password(), request.getRemoteAddr(), session == null ? null : session.getId());
     return ResponseEntity.noContent().build();
   }
 

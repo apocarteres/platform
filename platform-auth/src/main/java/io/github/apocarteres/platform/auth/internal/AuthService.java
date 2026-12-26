@@ -251,13 +251,14 @@ final class AuthService {
   }
 
   // REQ-AUTH-019
-  void changePassword(UUID id, String current, String declaredPassword, String keptSession) {
-    limiter.require(AuthLimits.LOGIN_FAILURES_BY_EMAIL, id.toString());
+  void changePassword(UUID id, String current, String declaredPassword, String address, String keptSession) {
+    limiter.consume(AuthLimits.LOGIN_BY_ADDRESS, address);
+    limiter.consume(AuthLimits.LOGIN_FAILURES_BY_EMAIL, id.toString());
     AccountStore.Stored stored = accounts.find(id).orElseThrow(() -> new AuthRefused(AuthRefused.CREDENTIALS, "Учётной записи нет"));
     if (current == null || !passwords.matches(current, stored.passwordHash())) {
-      limiter.count(AuthLimits.LOGIN_FAILURES_BY_EMAIL, id.toString());
       throw new AuthRefused(AuthRefused.CREDENTIALS, "Текущий пароль не подошёл");
     }
+    limiter.clear(AuthLimits.LOGIN_FAILURES_BY_EMAIL, id.toString());
     String password = Credentials.password(declaredPassword, settings);
     String hash = passwords.encode(password);
     transactions.executeWithoutResult(status -> {
@@ -266,7 +267,6 @@ final class AuthService {
         afterCommit(() -> events.publishEvent(new PasswordChanged(id)));
       }
     });
-    limiter.clear(AuthLimits.LOGIN_FAILURES_BY_EMAIL, id.toString());
     sessions.terminateExcept(id, keptSession);
   }
 

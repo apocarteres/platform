@@ -210,6 +210,15 @@ class AuthFlowTest {
       }
     }
 
+    int statusAlone(String path, String json) throws Exception {
+      return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path)
+        .contentType(MediaType.APPLICATION_JSON).content(json).header("X-XSRF-TOKEN", csrf).cookie(cookies.toArray(Cookie[]::new))
+        .with(r -> {
+          r.setRemoteAddr("198.51.100.7");
+          return r;
+        })).andReturn().getResponse().getStatus();
+    }
+
     String session() {
       return cookies.stream().filter(cookie -> cookie.getName().equals("SESSION")).map(Cookie::getValue).findFirst().orElse(null);
     }
@@ -428,6 +437,50 @@ class AuthFlowTest {
     here.get("/api/things").andExpect(status().isOk());
     elsewhere.get("/api/things").andExpect(status().isUnauthorized());
     new Browser().post("/api/auth/login", login("own@player.example", "brand new password")).andExpect(status().isOk());
+  }
+
+  // REQ-AUTH-019
+  @Test
+  @DisplayName("Одновременные неверные попытки смены пароля не проходят сверх предела неудач")
+  void passwordChangeLimitHoldsForParallelAttempts() throws Exception {
+    registered("burst@player.example");
+    Browser here = new Browser();
+    here.post("/api/auth/login", login("burst@player.example", PASSWORD)).andExpect(status().isOk());
+    int attempts = 40;
+    var start = new java.util.concurrent.CountDownLatch(1);
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(attempts);
+    List<Integer> answers = new ArrayList<>();
+    try {
+      List<java.util.concurrent.Future<Integer>> pending = new ArrayList<>();
+      for (int i = 0; i < attempts; i++) {
+        pending.add(pool.submit(() -> {
+          start.await();
+          return here.statusAlone("/api/auth/password", "{\"current\":\"wrong password here\",\"password\":\"brand new password\"}");
+        }));
+      }
+      start.countDown();
+      for (var answer : pending) {
+        answers.add(answer.get(60, java.util.concurrent.TimeUnit.SECONDS));
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+    assertThat(answers).containsOnly(401, 429);
+    assertThat(answers).filteredOn(code -> code == 401).hasSize(10);
+  }
+
+  // REQ-AUTH-019
+  @Test
+  @DisplayName("Смена пароля считается в предел входа с адреса сети")
+  void passwordChangeIsLimitedByAddress() throws Exception {
+    registered("address@player.example");
+    Browser here = new Browser();
+    here.post("/api/auth/login", login("address@player.example", PASSWORD)).andExpect(status().isOk());
+    for (int i = 1; i < 50; i++) {
+      here.statusAlone("/api/auth/login", login("nobody" + i + "@player.example", "wrong password here"));
+    }
+    here.post("/api/auth/password", "{\"current\":\"" + PASSWORD + "\",\"password\":\"brand new password\"}")
+      .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("rate-limited"));
   }
 
   @Test

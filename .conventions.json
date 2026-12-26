@@ -55,6 +55,7 @@
       "checks": { "command": "mise run verify-part-checks" },
       "rules": { "paths": ["packages/project-conventions/"], "always": true, "command": "mise run verify-part-rules" },
       "audit": { "paths": ["packages/project-conventions/", "mvnw", ".mvn/"], "command": "mise run verify-part-audit" },
+      "starters": { "command": "mise run starters-audit" },
       "web": {
         "paths": ["packages/", "packages/project-conventions/configs/"],
         "except": ["packages/project-conventions/"],

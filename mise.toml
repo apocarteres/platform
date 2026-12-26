@@ -99,8 +99,15 @@ description = "Полный набор подряд, без расписки: б
 run = [
   "mise run check",
   "mise run dependency-audit-test",
+  "mise run starters-audit",
   "mise run web-build",
 ]
+
+# REQ-DEPS-012: библиотеки, которые приносят стартеры ядра; нужны сеть и база уязвимостей
+[tasks.starters-audit]
+description = "Аудит зависимостей примера службы из стартеров ядра"
+depends = ["conventions-install"]
+run = "scripts/starters-audit.sh"
 
 # CORE-OPS-129: части набора verify объявлены в .conventions.json (verify.parts)
 [tasks.verify-part-checks]

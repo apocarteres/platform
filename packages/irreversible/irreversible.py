@@ -204,7 +204,7 @@ def pinned(core, tag, commit):
         refuse(f'тег ядра {tag} указывает на {got}, а .platform-version называет {commit}: тег переставлен или хеш неверен')
 
 
-def core_changes(address, wanted, named, places, back):
+def core_changes(address, wanted, named, places):
     versions = [tag for tag, _ in wanted]
     if not all(commit for _, commit in wanted):
         print('irreversible: в .platform-version нет хеша коммита ядра — тег принят по имени', file=sys.stderr)
@@ -219,7 +219,7 @@ def core_changes(address, wanted, named, places, back):
             pattern = re.compile('/platform/changelog/' + (rf'{re.escape(one)}(?:\.ya?ml$|/)' if one else ''))
             if not any(map(pattern.search, present)):
                 refuse(f'в ядре {versions[1]} нет журнала platform/changelog/{one}')
-        return [f'platform: {name}' for name in found(core, older, newer, places, back)]
+        return [f'platform: {name}' for name in found(core, older, newer, places)]
 
 
 def arguments():
@@ -248,7 +248,7 @@ def main():
         (tag, commit), (other_tag, other_commit) = wanted
         if tag != other_tag or (commit and other_commit and commit != other_commit):
             address = os.environ.get(asked.core_variable, CORE) if asked.core_variable else CORE
-            names += core_changes(address, wanted, core_names(map(without_comments, read.values())), places, asked.back)
+            names += core_changes(address, wanted, core_names(map(without_comments, read.values())), places)
     print('\n'.join(names))
 
 

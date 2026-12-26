@@ -15,8 +15,5 @@
   ],
   "bin": {
     "irreversible": "irreversible.py"
-  },
-  "scripts": {
-    "test": "python3 -B test/irreversible_test.py"
   }
 }

@@ -253,7 +253,6 @@ final class AuthService {
   // REQ-AUTH-019
   void changePassword(UUID id, String current, String declaredPassword, String address, String keptSession) {
     limiter.consume(AuthLimits.LOGIN_BY_ADDRESS, address);
-    // Попытка засчитывается до проверки пароля: иначе одновременные запросы проходят сверх предела.
     limiter.consume(AuthLimits.LOGIN_FAILURES_BY_EMAIL, id.toString());
     AccountStore.Stored stored = accounts.find(id).orElseThrow(() -> new AuthRefused(AuthRefused.CREDENTIALS, "Учётной записи нет"));
     if (current == null || !passwords.matches(current, stored.passwordHash())) {

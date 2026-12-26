@@ -6,7 +6,7 @@ import { majorProblem, migrationProblem, misplacedProblem, upgradeCost } from '.
 import { fullRunProblem } from '../release/full-run.mjs';
 import { commitHolds } from '../release/commit-holds.mjs';
 import { documentsSinceTheReceipt, withoutOlderThan } from '../release/cycle.mjs';
-import { findExpandDebts } from '../migrations.mjs';
+import { findContractsAhead, findExpandDebts } from '../migrations.mjs';
 import { questionsAmong } from '../release/questions.mjs';
 import { dependencyProblems } from '../release/rollout.mjs';
 import { codeTree, headCommit, tagExists, workingTreeClean } from '../release/git.mjs';
@@ -158,8 +158,9 @@ export async function storeStanding(root, { config, store, client, scheme, retag
     majorProblem(cost, { from, tag }), misplacedProblem(cost, { from, tag }), migrationProblem(cost, { from, tag }),
     fullRunProblem(cost, obligations, tag.replace(/^v/, '')),
   ].filter((one) => one !== null));
-  // REQ-DEPLOYMENT-027
-  problems.push(...(await findExpandDebts(root, config)).problems);
+  // REQ-DEPLOYMENT-027, REQ-STORE-029
+  problems.push(...(await findExpandDebts(root, config, { openTag: tag })).problems);
+  problems.push(...await findContractsAhead(root, config, tag));
   // REQ-RELEASE-047, REQ-STORE-013
   const questions = questionsAmong(documents, config);
   problems.push(...questions.problems);

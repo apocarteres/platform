@@ -388,6 +388,15 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.found('--back', older, newer), [f'{CHANGELOG}/003.sql'])
         self.assertEqual(self.found(older, newer), [f'{CHANGELOG}/002.sql', f'{CHANGELOG}/003.sql'])
 
+    def test_the_core_is_read_in_full_both_ways(self):
+        self.core_releases()
+        older = self.release({MASTER: self.master('classpath:platform/changelog/platform-one.yaml')})
+        newer = self.release({}, core='v2')
+        for way in ((), ('--back',)):
+            with self.subTest(way=way):
+                self.assertEqual(self.found(*way, '--core-variable', 'CORE_ADDRESS', older, newer, CORE_ADDRESS=str(self.core.directory)),
+                                 ['platform: one/src/main/resources/platform/changelog/platform-one/002.sql'])
+
 
 if __name__ == '__main__':
     unittest.main()

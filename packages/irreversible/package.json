@@ -1,0 +1,19 @@
+{
+  "name": "@apocarteres/irreversible",
+  "version": "0.0.0",
+  "description": "Проверка перед раскатом: какие переходы базы между двумя коммитами удаляют или ломают то, чего возврат на прежнюю версию не восстановит.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/apocarteres/platform.git",
+    "directory": "packages/irreversible"
+  },
+  "publishable": true,
+  "files": [
+    "irreversible.py",
+    "README.md"
+  ],
+  "bin": {
+    "irreversible": "irreversible.py"
+  }
+}

@@ -13,6 +13,7 @@ RUN apt-get update \
         curl \
         git \
         pkg-config \
+        python3 \
         tar \
         unzip \
         xz-utils \

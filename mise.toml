@@ -53,6 +53,10 @@ run = "node --test test/live/*.live.mjs"
 description = "Модульные тесты npm-пакетов ядра"
 run = "scripts/web.sh test"
 
+[tasks.irreversible-test]
+description = "Тесты пакета проверки переходов базы"
+run = "python3 -B packages/irreversible/test/irreversible_test.py"
+
 [tasks.web-typecheck]
 description = "Проверка типов npm-пакетов ядра"
 run = "scripts/web.sh typecheck"
@@ -86,6 +90,7 @@ run = [
   "mise run web-typecheck",
   "mise run web-lint",
   "scripts/web.sh test --except project-conventions",
+  "mise run irreversible-test",
   "mise run java-test",
 ]
 
@@ -122,6 +127,7 @@ run = [
   "scripts/web.sh typecheck --except project-conventions",
   "scripts/web.sh lint --except project-conventions",
   "scripts/web.sh test --except project-conventions",
+  "mise run irreversible-test",
   "scripts/web.sh build --except project-conventions",
 ]
 

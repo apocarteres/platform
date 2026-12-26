@@ -20,7 +20,7 @@
 
 ```bash
 # 1. Закрепить версию ядра и поставить артефакты скриптом своего репозитория
-echo vX.Y.Z > .platform-version && scripts/platform/install.sh   # версия ядра, которую подключаете
+echo 'vX.Y.Z <хеш коммита тега>' > .platform-version && scripts/platform/install.sh   # версия ядра и её коммит (REQ-PUBLISHING-016)
 
 # 2. Объявить, к чему применяются правила
 cat > .conventions.json <<'JSON'

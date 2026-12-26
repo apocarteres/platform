@@ -13,6 +13,7 @@ CORE = 'https://github.com/apocarteres/platform.git'
 READ = ('.sql', '.yaml', '.yml')
 UNREAD = ('.xml', '.json', '.groovy', '.kts')
 FLAGS = re.MULTILINE | re.IGNORECASE
+HASH = re.compile(r'[0-9a-f]{40}', re.IGNORECASE)
 SQL_COMMENTS = (
     re.compile(r"""((?:'[^'\n]*')+)|--[^\n]*|/\*.*?\*/""", re.DOTALL),
     re.compile(r"""((?:'[^']*')+|(?:"[^"]*")+)|--[^\n]*|/\*.*?\*/""", re.DOTALL),
@@ -187,10 +188,31 @@ def checked(newer, changelog):
     return read
 
 
-def core_changes(address, versions, named, places, back):
+def core_version(commit):
+    """The tag of `.platform-version` of `commit` and the hash of its commit, or None."""
+    words = git('.', 'show', f'{commit}:.platform-version').split()
+    if not words:
+        refuse('.platform-version пуст: переходы ядра не прочитать')
+    if len(words) > 2 or not all(map(HASH.fullmatch, words[1:])):
+        refuse('.platform-version: после тега допустим только полный хеш его коммита')
+    return words[0], words[1].lower() if len(words) == 2 else None
+
+
+def pinned(core, tag, commit):
+    got = git(core, 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}').strip()
+    if commit and got != commit:
+        refuse(f'тег ядра {tag} указывает на {got}, а .platform-version называет {commit}: тег переставлен или хеш неверен')
+
+
+def core_changes(address, wanted, named, places, back):
+    versions = [tag for tag, _ in wanted]
+    if not all(commit for _, commit in wanted):
+        print('irreversible: в .platform-version нет хеша коммита ядра — тег принят по имени', file=sys.stderr)
     with tempfile.TemporaryDirectory() as core:
         git(core, 'init', '-q', '--bare')
         git(core, 'fetch', '-q', '--depth=1', address, *(f'refs/tags/{one}:refs/tags/{one}' for one in versions))
+        for tag, commit in wanted:
+            pinned(core, tag, commit)
         older, newer = (f'refs/tags/{one}' for one in versions)
         present = listed(core, 'ls-tree', '-r', '-z', '--name-only', newer)
         for one in sorted(named):
@@ -222,12 +244,11 @@ def main():
     names = found('.', older, newer, [changelog], asked.back)
     places = core_places(core_names([*texts(older, entries(older, changelog)).values(), *read.values()]))
     if places:
-        versions = [git('.', 'show', f'{commit}:.platform-version').strip() for commit in (older, newer)]
-        if not all(versions):
-            refuse('.platform-version пуст: переходы ядра не прочитать')
-        if versions[0] != versions[1]:
+        wanted = [core_version(commit) for commit in (older, newer)]
+        (tag, commit), (other_tag, other_commit) = wanted
+        if tag != other_tag or (commit and other_commit and commit != other_commit):
             address = os.environ.get(asked.core_variable, CORE) if asked.core_variable else CORE
-            names += core_changes(address, versions, core_names(map(without_comments, read.values())), places, asked.back)
+            names += core_changes(address, wanted, core_names(map(without_comments, read.values())), places, asked.back)
     print('\n'.join(names))
 
 

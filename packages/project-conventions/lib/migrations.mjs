@@ -6,7 +6,7 @@ import { CONFIG_FILE, readConfig } from './config.mjs';
 import { externalStore } from './store/config.mjs';
 import { releaseTags } from './store/tags.mjs';
 import { releases } from './release/documents.mjs';
-import { environmentWithoutGit } from './release/git.mjs';
+import { environmentWithoutGit, headCommit } from './release/git.mjs';
 import { changeSets, isChangelog, setCarriedAt } from './changelog.mjs';
 
 const run = promisify(execFile);
@@ -93,10 +93,25 @@ async function releasedCommits(root) {
     .map((release) => release.metadata.get('commit'));
 }
 
+// REQ-DEPLOYMENT-029, REQ-STORE-019
+async function releasedBeforeRollout(root, tag) {
+  const config = await readConfig(root);
+  const released = await releasedCommits(root);
+  let rolledOut = null;
+  if (tag !== null) {
+    const named = (await releaseTags(root, config.release?.scheme ?? 'date')).find((one) => one.tag === tag);
+    if (named === undefined) return { problem: `тега выпуска ${tag} нет: назовите ключом --tag тег, который развёртывается` };
+    rolledOut = named.commit;
+  } else if (released.length > 0 && await externalStore(root, config) !== null) {
+    rolledOut = await headCommit(root);
+  }
+  return { released: released.filter((commit) => commit !== rolledOut) };
+}
+
 // REQ-DEPLOYMENT-027
-export async function releasesCarrying(root, migration) {
+export async function releasesCarrying(root, migration, released = null) {
   let count = 0;
-  for (const commit of await releasedCommits(root)) {
+  for (const commit of released ?? await releasedCommits(root)) {
     const carried = migration.set === undefined ? await presentAt(root, commit, migration.file) : await setCarriedAt(root, commit, migration);
     if (carried) count += 1;
   }
@@ -190,7 +205,7 @@ export async function findExpandDebts(root, config) {
 }
 
 // REQ-DEPLOYMENT-029
-export async function unreleasedMigrations(root, config) {
+export async function unreleasedMigrations(root, config, { tag = null } = {}) {
   const declared = withoutDowntime(config);
   if (!declared.declared) {
     return { problems: ['развёртывание без простоя не объявлено: объявите раздел deployment.withoutDowntime с каталогом переходов migrations (REQ-DEPLOYMENT-025)'] };
@@ -200,9 +215,11 @@ export async function unreleasedMigrations(root, config) {
   if (found === null) return { problems: [missing(declared.migrations)] };
   const broken = found.filter((one) => one.problem !== undefined);
   if (broken.length > 0) return { problems: broken.map((one) => one.problem) };
+  const { released, problem } = await releasedBeforeRollout(root, tag);
+  if (problem !== undefined) return { problems: [problem] };
   const unreleased = [];
   for (const migration of found) {
-    if (await releasesCarrying(root, migration) === 0) unreleased.push(migration);
+    if (await releasesCarrying(root, migration, released) === 0) unreleased.push(migration);
   }
   const unlabelled = unreleased.filter((one) => one.label === null || !KINDS.includes(one.label.kind));
   if (unlabelled.length > 0) {

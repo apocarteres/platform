@@ -12,7 +12,6 @@ const CONTRACT_FILE = `${DIRECTORY}/V2__drop.sql`;
 
 async function shop() {
   const p = await project({ extra: { deployment: { withoutDowntime: { migrations: DIRECTORY, expandReleases: 1 } } } });
-  process.env.STORE_READ = p.env.STORE_READ;
   p.store.add('SHOP-OPS-001', { status: 'done' });
   let tasks = 0;
   return {
@@ -34,12 +33,17 @@ async function shop() {
     },
     finish: () => finishRelease(p.root, p.context(), { note: 'раскатано' }),
     debts: () => findExpandDebts(p.root, p.config),
+    async refused() {
+      const refused = await this.close();
+      assert.equal(refused.closed, false);
+      return refused.problems.join('\n');
+    },
     early: async () => (await findUnlabelledMigrations(p.root, p.config)).get(CONTRACT_FILE)?.[0].text ?? null,
   };
 }
 
 // REQ-DEPLOYMENT-027, REQ-STORE-029
-test('срок expand не считает тег открытого выпуска: до раската выпуск перезакрывается, после — долг просрочен', async () => {
+test('срок expand не считает тег открытого выпуска: до раската выпуск перезакрывается, после — долг держит следующий', async () => {
   const p = await shop();
   try {
     await p.work({ 'V1__rename.sql': 'expand' });
@@ -56,22 +60,24 @@ test('срок expand не считает тег открытого выпуск
     const closed = await p.close();
     assert.equal(closed.closed, true, String(closed.problems));
     debts = await p.debts();
-    assert.deepEqual(debts.problems, [], 'после тега: он ещё не раскатан');
-    assert.match(debts.advisories[0], /остаётся выпусков 1/);
+    assert.deepEqual(debts.problems, [], 'после тега: раскатан ли он, проверка не знает');
+    assert.match(debts.advisories[0], /V1__rename\.sql .*если тег 2026\.11\.2 уже раскатан, — это решает закрытие выпуска/);
 
     await p.work();
     const reclosed = await p.close('починка раската');
     assert.equal(reclosed.closed, true, String(reclosed.problems));
 
     assert.equal((await p.finish()).finished, true);
-    assert.match((await p.debts()).problems[0], /просрочена: .*V1__rename\.sql прошёл выпусков 2/, 'после раската');
+    await p.work();
+    await p.open();
+    assert.match(await p.refused(), /просрочена: .*V1__rename\.sql прошёл выпусков 2/, 'после раската');
   } finally {
     await p.stop();
   }
 });
 
 // REQ-DEPLOYMENT-027, REQ-STORE-029
-test('contract не проходит, пока его expand только в теге открытого выпуска, и проходит после раската', async () => {
+test('contract не выходит, пока его expand только в теге открытого выпуска, и выходит после раската', async () => {
   const p = await shop();
   try {
     await p.work({ 'V1__rename.sql': 'expand' });
@@ -84,13 +90,15 @@ test('contract не проходит, пока его expand только в т�
     assert.equal((await p.close()).closed, true);
 
     await p.work({ 'V2__drop.sql': 'contract V1' });
-    assert.match(await p.early(), /тег 2026\.11\.1 открытого выпуска ещё не раскатан/, 'после тега');
-    const refused = await p.close('вместе с сужением');
+    assert.equal(await p.early(), null, 'после тега проверка не краснеет');
+    assert.match((await p.debts()).advisories.join('\n'),
+      /V2__drop\.sql сужает после .*V1__rename\.sql, а тот есть только в теге 2026\.11\.1: раскатан ли он, решает закрытие выпуска/);
+    await p.attest();
+    const refused = await closeRelease(p.root, p.context(), { reason: 'вместе с сужением' });
     assert.equal(refused.closed, false);
-    assert.match(refused.problems.join('\n'), /V2__drop\.sql: contract раньше выпуска с .*V1__rename\.sql/);
+    assert.match(refused.problems.join('\n'), /V2__drop\.sql: contract раньше выпуска с .*тег 2026\.11\.1 открытого выпуска ещё не раскатан/);
 
     assert.equal((await p.finish()).finished, true);
-    assert.equal(await p.early(), null, 'после раската');
     await p.open();
     const next = await p.close();
     assert.equal(next.closed, true, String(next.problems));
@@ -99,63 +107,19 @@ test('contract не проходит, пока его expand только в т�
   }
 });
 
-// REQ-STORE-029
-test('без ответа хранилища проверка на границе не краснеет, а называет непроверенное', async () => {
-  const p = await shop();
-  try {
-    await p.work({ 'V1__rename.sql': 'expand' });
-    await p.open();
-    await p.close();
-    await p.finish();
-    await p.work();
-    await p.open();
-    assert.equal((await p.close()).closed, true);
-
-    const silent = { ...p.config, store: { ...p.config.store, url: 'http://127.0.0.1:1' } };
-    let debts = await findExpandDebts(p.root, silent);
-    assert.deepEqual(debts.problems, []);
-    assert.match(debts.advisories[0], /V1__rename\.sql .*тег 2026\.11\.2 .*не проверено: Хранилище .* не отвечает/);
-
-    delete process.env.STORE_READ;
-    delete process.env.STORE_WRITE;
-    debts = await p.debts();
-    assert.deepEqual(debts.problems, []);
-    assert.match(debts.advisories[0], /не проверено: Ключа хранилища нет в окружении/);
-  } finally {
-    await p.stop();
-  }
-});
-
-// REQ-STORE-029
-test('без ответа хранилища contract на границе проходит и называется непроверенным', async () => {
+// REQ-STORE-012, REQ-STORE-029
+test('проверка правил к хранилищу не обращается и на границе', async () => {
   const p = await shop();
   try {
     await p.work({ 'V1__rename.sql': 'expand' });
     await p.open();
     assert.equal((await p.close()).closed, true);
-    await p.work({ 'V2__drop.sql': 'contract V1' });
-
-    const silent = { ...p.config, store: { ...p.config.store, url: 'http://127.0.0.1:1' } };
-    assert.equal((await findUnlabelledMigrations(p.root, silent)).size, 0);
-    assert.match((await findExpandDebts(p.root, silent)).advisories.join('\n'),
-      /V2__drop\.sql .*V1__rename\.sql.* тег 2026\.11\.1, не проверено/);
-  } finally {
-    await p.stop();
-  }
-});
-
-// REQ-STORE-029
-test('вне границы проверка хранилище не спрашивает', async () => {
-  const p = await shop();
-  try {
-    await p.work({ 'V1__rename.sql': 'expand' });
-    await p.open();
-    await p.close();
-    await p.finish();
     const before = p.store.state.requests.length;
-    await p.work();
-    assert.match((await p.debts()).advisories[0], /остаётся выпусков 1/);
-    assert.equal(p.store.state.requests.length, before, 'ни одного запроса');
+    await p.debts();
+    await p.work({ 'V2__drop.sql': 'contract V1' });
+    await p.debts();
+    await p.early();
+    assert.equal(p.store.state.requests.length, before);
   } finally {
     await p.stop();
   }

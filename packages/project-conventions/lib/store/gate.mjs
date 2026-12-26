@@ -159,9 +159,8 @@ export async function storeStanding(root, { config, store, client, scheme, retag
     fullRunProblem(cost, obligations, tag.replace(/^v/, '')),
   ].filter((one) => one !== null));
   // REQ-DEPLOYMENT-027, REQ-STORE-029
-  const standing = { openRelease: async () => ({ tag }) };
-  problems.push(...(await findExpandDebts(root, config, standing)).problems);
-  problems.push(...await findContractsAhead(root, config, standing));
+  problems.push(...(await findExpandDebts(root, config, { openTag: tag })).problems);
+  problems.push(...await findContractsAhead(root, config, tag));
   // REQ-RELEASE-047, REQ-STORE-013
   const questions = questionsAmong(documents, config);
   problems.push(...questions.problems);

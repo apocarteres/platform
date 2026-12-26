@@ -4,9 +4,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { CONFIG_FILE, readConfig } from './config.mjs';
 import { externalStore } from './store/config.mjs';
-import { storeClient } from './store/client.mjs';
 import { releaseTags } from './store/tags.mjs';
-import { releaseTag, releases } from './release/documents.mjs';
+import { releases } from './release/documents.mjs';
 import { environmentWithoutGit, headCommit } from './release/git.mjs';
 import { changeSets, isChangelog, setCarriedAt } from './changelog.mjs';
 
@@ -92,17 +91,6 @@ async function releasedCommits(root) {
     .map((release) => ({ commit: release.metadata.get('commit') }));
 }
 
-// REQ-STORE-029
-async function openReleaseReader(root, config) {
-  const store = await externalStore(root, config);
-  if (store === null) return null;
-  let answer = null;
-  return () => answer ??= storeClient(store).openRelease().then(
-    ({ release }) => ({ tag: release === null ? null : releaseTag(release.id, config.release?.scheme ?? 'date') }),
-    (failure) => ({ unverified: failure.message }),
-  );
-}
-
 // REQ-DEPLOYMENT-029, REQ-STORE-019
 async function releasedBeforeRollout(root, tag) {
   const config = await readConfig(root);
@@ -161,13 +149,11 @@ function contractProblem(migration, all) {
 }
 
 // REQ-DEPLOYMENT-027, REQ-STORE-029
-async function contractStanding(root, expand, released, openRelease) {
+async function contractStanding(root, expand, released, openTag) {
   const carrying = await releasesCarrying(root, expand, released);
   if (carrying.length === 0) return { early: true };
-  if (carrying.length > 1 || openRelease === null) return { early: false };
-  const open = await openRelease();
-  if (open.unverified !== undefined) return { early: false, unverified: open.unverified, tag: carrying[0].tag };
-  return open.tag === carrying[0].tag ? { early: true, tag: open.tag } : { early: false };
+  if (openTag === undefined) return { early: false, unsettled: carrying.length === 1 ? carrying[0].tag : undefined };
+  return carrying.every((one) => one.tag === openTag) ? { early: true, tag: openTag } : { early: false };
 }
 
 // REQ-DEPLOYMENT-027
@@ -193,7 +179,6 @@ export async function findUnlabelledMigrations(root, config) {
   for (const broken of found.filter((one) => one.problem !== undefined)) violations.set(broken.file, [{ line: 1, text: broken.problem }]);
   const all = found.filter((one) => one.problem === undefined);
   const released = await releasedCommits(root);
-  const openRelease = await openReleaseReader(root, config);
   for (const migration of all) {
     let text = null;
     if (migration.label === null) text = wording(migration).unlabelled;
@@ -205,8 +190,7 @@ export async function findUnlabelledMigrations(root, config) {
       // REQ-DEPLOYMENT-027
       if (text === null) {
         const expand = all.find((one) => one.names.has(migration.label.target));
-        const standing = await contractStanding(root, expand, released, openRelease);
-        if (standing.early) text = earlyContract(expand, standing.tag);
+        if ((await contractStanding(root, expand, released)).early) text = earlyContract(expand);
       }
     }
     if (text !== null) violations.set(migration.file, [{ line: 1, text }]);
@@ -215,27 +199,23 @@ export async function findUnlabelledMigrations(root, config) {
 }
 
 // REQ-DEPLOYMENT-027, REQ-STORE-029
-export async function findExpandDebts(root, config, { openRelease } = {}) {
+export async function findExpandDebts(root, config, { openTag } = {}) {
   const declared = withoutDowntime(config);
   if (!declared.declared || declared.problems.length > 0) return { problems: [], advisories: [] };
   const all = (await migrations(root, declared.migrations) ?? []).filter((one) => one.problem === undefined);
   const closed = new Set(all.filter((one) => one.label?.kind === 'contract' && one.label.target !== null)
     .map((one) => all.find((other) => other.names.has(one.label.target))?.file).filter(Boolean));
   const released = await releasedCommits(root);
-  const ask = openRelease ?? await openReleaseReader(root, config);
   const problems = [];
   const advisories = [];
   for (const expand of all.filter((one) => one.label?.kind === 'expand' && !closed.has(one.file))) {
     let carrying = await releasesCarrying(root, expand, released);
     // REQ-STORE-029
-    if (ask !== null && carrying.length === declared.expandReleases + 1) {
-      const open = await ask();
-      if (open.unverified !== undefined) {
-        advisories.push(`Временная совместимость: ${expand.file} ждёт парного contract; срок вышел, если тег ${carrying[0].tag}`
-          + ` уже раскатан, а это не проверено: ${open.unverified}. ${wording(expand).due(expand.version)}`);
-        continue;
-      }
-      carrying = carrying.filter((one) => one.tag !== open.tag);
+    if (openTag !== undefined) carrying = carrying.filter((one) => one.tag !== openTag);
+    else if (carrying.length === declared.expandReleases + 1 && carrying[0].tag !== undefined) {
+      advisories.push(`Временная совместимость: ${expand.file} ждёт парного contract; срок вышел, если тег ${carrying[0].tag}`
+        + ` уже раскатан, — это решает закрытие выпуска. ${wording(expand).due(expand.version)}`);
+      continue;
     }
     const carried = carrying.length;
     if (carried === 0) {
@@ -250,24 +230,25 @@ export async function findExpandDebts(root, config, { openRelease } = {}) {
     }
     advisories.push(`Временная совместимость: ${expand.file} ждёт парного contract, остаётся выпусков ${remaining}`);
   }
-  for (const { contract, expand } of ask === null ? [] : contractPairs(all)) {
-    const standing = await contractStanding(root, expand, released, ask);
-    if (standing.unverified === undefined) continue;
-    advisories.push(`Временная совместимость: ${contract.file} сужает после ${expand.file}; раскатан ли тег ${standing.tag},`
-      + ` не проверено: ${standing.unverified}`);
+  const tagged = openTag === undefined && released.some((one) => one.tag !== undefined);
+  for (const { contract, expand } of tagged ? contractPairs(all) : []) {
+    const { unsettled } = await contractStanding(root, expand, released);
+    if (unsettled === undefined) continue;
+    advisories.push(`Временная совместимость: ${contract.file} сужает после ${expand.file}, а тот есть только в теге ${unsettled}:`
+      + ' раскатан ли он, решает закрытие выпуска');
   }
   return { problems, advisories };
 }
 
 // REQ-STORE-029
-export async function findContractsAhead(root, config, { openRelease }) {
+export async function findContractsAhead(root, config, openTag) {
   const declared = withoutDowntime(config);
   if (!declared.declared || declared.problems.length > 0) return [];
   const all = (await migrations(root, declared.migrations) ?? []).filter((one) => one.problem === undefined);
   const released = await releasedCommits(root);
   const problems = [];
   for (const { contract, expand } of contractPairs(all)) {
-    const standing = await contractStanding(root, expand, released, openRelease);
+    const standing = await contractStanding(root, expand, released, openTag);
     if (standing.early && standing.tag !== undefined) problems.push(`${contract.file}: ${earlyContract(expand, standing.tag)}`);
   }
   return problems;

@@ -51,7 +51,6 @@ test('потомки завершаются вместе с процессом',
   const result = await runWithLimits(...shell(`sh -c 'sleep 30 # ${marker}' & echo запущен; sleep 30`), { idleSeconds: 1 });
   assert.equal(result.exceeded, 'idle');
   await new Promise((resolve) => setTimeout(resolve, 6500));
-  // без оболочки: pgrep на Linux нашёл бы и её, метка есть в её командной строке
   const found = spawnSync('pgrep', ['-f', marker], { encoding: 'utf8' });
   assert.ok(found.status === 0 || found.status === 1, 'pgrep отработал');
   assert.equal(found.stdout.trim(), '', 'группа процессов завершается целиком');

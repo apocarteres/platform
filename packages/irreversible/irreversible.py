@@ -3,12 +3,15 @@
 
 import argparse
 import os
+import posixpath
 import re
 import subprocess
 import sys
 import tempfile
 
 CORE = 'https://github.com/apocarteres/platform.git'
+READ = ('.sql', '.yaml', '.yml')
+UNREAD = ('.xml', '.json', '.groovy', '.kts')
 FLAGS = re.MULTILINE | re.IGNORECASE
 SQL_COMMENTS = (
     re.compile(r"""((?:'[^'\n]*')+)|--[^\n]*|/\*.*?\*/""", re.DOTALL),
@@ -36,9 +39,17 @@ BOUND = re.compile(
     rf'\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?P<altered>{NAME})|\bCREATE\s+UNIQUE\s+INDEX\b[^;]*?\bON\s+(?:ONLY\s+)?(?P<indexed>{NAME})'
     r'|(?P<rule>\bADD\s+(?:CONSTRAINT\s+[\w"]+\s+)?(?:CHECK|UNIQUE|FOREIGN|PRIMARY|EXCLUDE)\b)|(?P<end>;)', FLAGS)
 FILLED = re.compile(r'\bDEFAULT\b|\bGENERATED\b|\b(?:BIG|SMALL)?SERIAL\b', re.IGNORECASE)
-CHANGE = re.compile(r"""(?:^[ \t]*-[ \t]+["']?(\w+)|[\[{,]\s*["']?(addColumn|createTable|column))["']?[ \t]*:""", re.MULTILINE)
+CHANGE = re.compile(r"""(?:^[ \t]*-\s+["']?(\w+)|[\[{,]\s*["']?(addColumn|createTable|column))["']?[ \t]*:""", re.MULTILINE)
 REFUSES_NULL = re.compile(r"""\bnullable["']?\s*:\s*["']?(?:false|no|off)\b""", re.IGNORECASE)
 FILLS = re.compile(r"""(?:^[ \t]*|[{,]\s*)["']?(?:defaultValue\w*["']?[ \t]*:|autoIncrement["']?[ \t]*:[ \t]*["']?true\b)""", FLAGS)
+CHANGE_SET = re.compile(rf"""{KEY}changeSet["']?\s*:""", FLAGS)
+CORE_INCLUDE = re.compile(r'\bplatform/changelog\b(?:/([\w-]+)\.ya?ml)?')
+NAMED = re.compile(
+    r"""(?:^[ \t]*(?:-\s+)?|[{,]\s*)["']?(?:file|path)["']?[ \t]*:[ \t]*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,{}\[\]]+))""", re.MULTILINE)
+
+
+def refuse(reason):
+    sys.exit(f'irreversible: {reason}')
 
 
 def git(directory, *args):
@@ -47,6 +58,10 @@ def git(directory, *args):
 
 def listed(directory, *args):
     return [name for name in git(directory, *args).split('\0') if name]
+
+
+def without_comments(text):
+    return YAML_COMMENT.sub(lambda one: one[1] or '', text)
 
 
 def plain(name):
@@ -74,7 +89,7 @@ def binds(text, new):
 
 
 def requires(text):
-    text = YAML_COMMENT.sub(lambda one: one[1] or '', text)
+    text = without_comments(text)
     change = None
     marks = list(CHANGE.finditer(text))
     for mark, following in zip(marks, [*marks[1:], None]):
@@ -110,20 +125,79 @@ def found(directory, older, newer, places, back=False):
     added = {}
     for name in listed(directory, 'diff', '-z', '--name-only', '--no-renames', older, newer, '--', *places):
         diff = git(directory, 'diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--text', older, newer, '--', f':(literal){name}')
-        added[name] = '\n'.join(line[1:] for line in diff.splitlines() if line.startswith('+') and not line.startswith('+++ '))
+        text = '\n'.join(line[1:] for line in diff.splitlines() if line.startswith('+') and not line.startswith('+++ '))
+        if text.strip() and name.lower().endswith(UNREAD):
+            refuse(f'{name}: переходы в этой форме не читаются')
+        if '\0' in text and name.lower().endswith(READ):
+            refuse(f'{name}: не читается как текст UTF-8')
+        added[name] = text
     new = set().union(*map(created, added.values()))
     return [name for name, text in added.items() if (LABEL.search(text) if back else breaks(text, new))]
 
 
-def core_places(commits, changelog):
-    taken = set()
-    for commit in commits:
-        for name in listed('.', 'ls-tree', '-r', '-z', '--name-only', commit, '--', changelog):
-            if not name.endswith('.sql'):
-                taken |= set(re.findall(r'\bplatform/changelog\b(?:/([\w-]+)\.ya?ml)?', git('.', 'show', f'{commit}:{name}')))
-    if '' in taken:
+def entries(commit, changelog):
+    return {name: entry.split()[0] for entry, name in (one.split('\t', 1) for one in listed('.', 'ls-tree', '-r', '-z', commit, '--', changelog))}
+
+
+def texts(commit, files):
+    return {name: git('.', 'show', f'{commit}:{name}') for name, mode in files.items()
+            if mode.startswith('100') and not name.lower().endswith('.sql')}
+
+
+def core_names(read):
+    return {name for text in read for name in CORE_INCLUDE.findall(text)}
+
+
+def core_places(names):
+    if '' in names:
         return ['*/platform/changelog/*']
-    return [f'*/platform/changelog/{one}{tail}' for one in sorted(taken) for tail in ('.yaml', '.yml', '/*')]
+    return [f'*/platform/changelog/{one}{tail}' for one in sorted(names) for tail in ('.yaml', '.yml', '/*')]
+
+
+def outside(read, files, changelog):
+    known = set(files)
+    for name in files:
+        while name != changelog and '/' in name:
+            name = name.rsplit('/', 1)[0]
+            known.add(name)
+    for source, text in read.items():
+        for groups in NAMED.findall(text):
+            value = re.sub(r'^classpath\*?:', '', ''.join(groups)).lstrip('/')
+            if value.startswith('platform/changelog') or value.lower().endswith(('.csv', '.properties')):
+                continue
+            beside = posixpath.normpath(posixpath.join(posixpath.dirname(source), value))
+            tail = '/' + posixpath.normpath(value)
+            if beside not in known and not any(f'/{one}'.endswith(tail) for one in known):
+                yield source, value
+
+
+def checked(newer, changelog):
+    """Refuses what cannot be read in the changelog of `newer`; returns the texts of its non-SQL files."""
+    files = entries(newer, changelog)
+    for name, mode in files.items():
+        if not mode.startswith('100'):
+            refuse(f'{name}: ссылка или подмодуль, переходы за ней не читаются')
+    read = texts(newer, files)
+    bare = {name: without_comments(text) for name, text in read.items() if name.lower().endswith(READ)}
+    written = list(bare.values())
+    if not (any(name.lower().endswith('.sql') for name in files) or any(map(CHANGE_SET.search, written)) or core_names(written)):
+        refuse(f'в журнале {changelog} нет ни одного набора переходов, который можно прочитать')
+    for source, value in outside(bare, files, changelog):
+        refuse(f'{source} называет {value}: этого нет в журнале {changelog}, переходы оттуда не читаются')
+    return read
+
+
+def core_changes(address, versions, named, places, back):
+    with tempfile.TemporaryDirectory() as core:
+        git(core, 'init', '-q', '--bare')
+        git(core, 'fetch', '-q', '--depth=1', address, *(f'refs/tags/{one}:refs/tags/{one}' for one in versions))
+        older, newer = (f'refs/tags/{one}' for one in versions)
+        present = listed(core, 'ls-tree', '-r', '-z', '--name-only', newer)
+        for one in sorted(named):
+            pattern = re.compile('/platform/changelog/' + (rf'{re.escape(one)}(?:\.ya?ml$|/)' if one else ''))
+            if not any(map(pattern.search, present)):
+                refuse(f'в ядре {versions[1]} нет журнала platform/changelog/{one}')
+        return [f'platform: {name}' for name in found(core, older, newer, places, back)]
 
 
 def arguments():
@@ -138,20 +212,27 @@ def arguments():
 
 def main():
     asked = arguments()
-    older, newer = asked.older, asked.newer
-    if not git('.', 'ls-tree', '--name-only', newer, '--', asked.changelog).strip():
-        sys.exit(f'irreversible: в {newer} нет журнала {asked.changelog}')
-    names = found('.', older, newer, [asked.changelog], asked.back)
-    versions = [git('.', 'show', f'{commit}:.platform-version').strip() for commit in (older, newer)]
-    places = core_places((older, newer), asked.changelog)
-    if versions[0] != versions[1] and places:
-        address = os.environ.get(asked.core_variable, CORE) if asked.core_variable else CORE
-        with tempfile.TemporaryDirectory() as core:
-            git(core, 'init', '-q', '--bare')
-            git(core, 'fetch', '-q', '--depth=1', address, *(f'refs/tags/{one}:refs/tags/{one}' for one in versions))
-            names += [f'platform: {name}' for name in found(core, *(f'refs/tags/{one}' for one in versions), places)]
+    if git('.', 'rev-parse', '--show-prefix').strip():
+        refuse('запускается из корня репозитория, а не из подкаталога')
+    changelog = asked.changelog.rstrip('/')
+    older, newer = (git('.', 'rev-parse', '--verify', f'{one}^{{commit}}').strip() for one in (asked.older, asked.newer))
+    if not git('.', 'ls-tree', '-d', newer, '--', changelog).startswith('040000 '):
+        refuse(f'в {asked.newer} нет каталога журнала {asked.changelog}')
+    read = checked(newer, changelog)
+    names = found('.', older, newer, [changelog], asked.back)
+    places = core_places(core_names([*texts(older, entries(older, changelog)).values(), *read.values()]))
+    if places:
+        versions = [git('.', 'show', f'{commit}:.platform-version').strip() for commit in (older, newer)]
+        if not all(versions):
+            refuse('.platform-version пуст: переходы ядра не прочитать')
+        if versions[0] != versions[1]:
+            address = os.environ.get(asked.core_variable, CORE) if asked.core_variable else CORE
+            names += core_changes(address, versions, core_names(map(without_comments, read.values())), places, asked.back)
     print('\n'.join(names))
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as failed:
+        refuse(f'{" ".join(failed.cmd)}: {failed.stderr.strip()}')

@@ -84,6 +84,10 @@ class StatementTests(unittest.TestCase):
     def test_added_column_that_refuses_null(self):
         self.check(True, [
             column(*NOT_NULL),
+            '        - addColumn:\n            columns:\n              -\n                column:\n'
+            '                  constraints:\n                    nullable: false',
+            '        -\n          addColumn:\n            columns:\n              -\n                # a note\n\n'
+            '                column: {name: a, constraints: {nullable: false}}',
             column('defaultValue: a') + '              - column:\n                  constraints:\n                    nullable: "false"',
             column('defaultValueNumeric: 0') + '              - column:\n                  constraints:\n                    nullable: false',
             column('constraints:', '    nullable: False'), column('constraints:', '    nullable: FALSE'), column('constraints:', "    nullable: 'false'"),
@@ -156,15 +160,26 @@ class CommandTests(unittest.TestCase):
         self.project = Repository(self.root / 'project')
         self.core = Repository(self.root / 'core')
 
-    def run_check(self, *args, changelog=CHANGELOG, **env):
+    def run_check(self, *args, changelog=CHANGELOG, below='.', **env):
         return subprocess.run(
             [sys.executable, '-B', str(PACKAGE / 'irreversible.py'), '--changelog', changelog, *args],
-            cwd=self.project.directory, capture_output=True, text=True, env=environment(**env))
+            cwd=self.project.directory / below, capture_output=True, text=True, env=environment(**env))
+
+    def refused(self, reason, *args, **more):
+        result = self.run_check(*args, **more)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout, '')
+        self.assertTrue(result.stderr.startswith('irreversible: '), result.stderr)
+        self.assertIn(reason, result.stderr)
 
     def found(self, *args, **env):
         result = self.run_check(*args, **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split('\n')[:-1] if result.stdout.strip() else []
+
+    def releases(self, newer_files, older_files=None, core=('v1', 'v1')):
+        older = self.release({MASTER: self.master(), f'{CHANGELOG}/001.sql': 'CREATE TABLE a (id INT);\n', **(older_files or {})}, core[0])
+        return older, self.release(newer_files, core[1])
 
     def release(self, files, core='v1'):
         return self.project.commit({'.platform-version': f'{core}\n', **files})
@@ -198,13 +213,78 @@ class CommandTests(unittest.TestCase):
     def test_a_changelog_that_is_not_there_is_refused(self):
         older = self.release({MASTER: self.master()})
         newer = self.release({f'{CHANGELOG}/002.sql': 'DROP TABLE c;\n'})
-        result = self.run_check(older, newer, changelog='src/main/resources/db/changelog')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('src/main/resources/db/changelog', result.stderr)
+        self.refused('src/main/resources/db/changelog', older, newer, changelog='src/main/resources/db/changelog')
+
+    def test_a_file_in_place_of_the_changelog_directory_is_refused(self):
+        older, newer = self.releases({f'{CHANGELOG}/002.sql': 'DROP TABLE c;\n'})
+        self.refused(MASTER, older, newer, changelog=MASTER)
+
+    def test_a_run_below_the_root_of_the_repository_is_refused(self):
+        older, newer = self.releases({f'{CHANGELOG}/002.sql': 'DROP TABLE c;\n'})
+        self.refused('из корня', older, newer, below='service')
+        self.refused('из корня', older, newer, below='service', changelog='src/main/resources/db/changelog')
+
+    def test_a_trailing_slash_of_the_directory_changes_nothing(self):
+        older, newer = self.releases({f'{CHANGELOG}/002.sql': 'DROP TABLE c;\n'})
+        result = self.run_check(older, newer, changelog=f'{CHANGELOG}/')
+        self.assertEqual(result.stdout, f'{CHANGELOG}/002.sql\n', result.stderr)
 
     def test_an_unknown_commit_is_refused(self):
         older = self.release({MASTER: self.master()})
-        self.assertNotEqual(self.run_check(older, 'no-such-commit').returncode, 0)
+        self.refused('no-such-commit', older, 'no-such-commit')
+        self.refused('rev-parse', '', older)
+
+    def test_a_changelog_without_change_sets_is_refused(self):
+        older = self.release({MASTER: self.master()})
+        newer = self.release({f'{CHANGELOG}/README.md': 'notes\n', f'{CHANGELOG}/data.yaml': '# changeSet: none\nname: a\n'})
+        self.refused('ни одного набора переходов', older, newer)
+
+    def test_a_changelog_of_yaml_change_sets_alone_is_read(self):
+        older = self.release({MASTER: 'databaseChangeLog:\n  - changeSet:\n      id: 1\n'})
+        self.assertEqual(self.found(older, self.release({})), [])
+
+    def test_change_sets_in_a_form_that_is_not_read_are_refused(self):
+        older, _ = self.releases({})
+        for name, text in (
+                ('002.xml', '<changeSet id="2" author="a"><dropTable tableName="a"/></changeSet>\n'),
+                ('003.XML', '<dropColumn tableName="a" columnName="id"/>\n'),
+                ('002.json', '{"databaseChangeLog": [{"changeSet": {"changes": [{"sql": {"sql": "--\\nDROP TABLE a"}}]}}]}\n'),
+                ('002.groovy', 'databaseChangeLog { changeSet(id: "2") { dropTable(tableName: "a") } }\n')):
+            with self.subTest(name=name):
+                newer = self.release({f'{CHANGELOG}/{name}': text})
+                self.refused(f'{CHANGELOG}/{name}', older, newer)
+                self.refused(f'{CHANGELOG}/{name}', '--back', older, newer)
+                (self.project.directory / CHANGELOG / name).unlink()
+
+    def test_change_sets_that_are_not_utf8_text_are_refused(self):
+        older, _ = self.releases({})
+        (self.project.directory / CHANGELOG / '002.sql').write_bytes('DROP TABLE a;\n'.encode('utf-16'))
+        self.refused('002.sql', older, self.release({}))
+
+    def test_a_link_in_the_changelog_is_refused(self):
+        older, _ = self.releases({})
+        (self.project.directory / CHANGELOG / '002.sql').symlink_to('../../elsewhere.sql')
+        self.refused('002.sql', older, self.release({}))
+
+    def test_a_file_named_from_outside_the_changelog_is_refused(self):
+        older, _ = self.releases({})
+        for text in ('  - include:\n      file: db/other/002.sql\n', '  - include: {file: ../other/002.yaml, relativeToChangelogFile: true}\n',
+                     '  - includeAll:\n      path: "db/other/"\n', '  - changeSet:\n      changes:\n        - sqlFile:\n            path: ../other.sql\n'):
+            with self.subTest(text=text):
+                newer = self.release({MASTER: f'databaseChangeLog:\n{text}'})
+                self.refused('other', older, newer)
+
+    def test_files_named_from_inside_the_changelog_are_read(self):
+        older, _ = self.releases({})
+        newer = self.release({
+            MASTER: 'databaseChangeLog:\n  - includeAll:\n      path: project/\n      relativeToChangelogFile: true\n'
+                    '  - include:\n      file: db/changelog/001.sql\n  # - include: {file: db/gone.yaml}\n',
+            f'{CHANGELOG}/project/002.yaml': 'databaseChangeLog:\n  - changeSet:\n      changes:\n'
+                                             '        - sqlFile:\n            path: ../sql/002.sql\n'
+                                             '        - loadData:\n            file: db/data/kinds.csv\n',
+            f'{CHANGELOG}/sql/002.sql': 'DROP TABLE a;\n',
+        })
+        self.assertEqual(self.found(older, newer), [f'{CHANGELOG}/sql/002.sql'])
 
     def test_a_table_created_by_another_file_of_the_range_is_new(self):
         older = self.release({MASTER: self.master()})
@@ -245,6 +325,30 @@ class CommandTests(unittest.TestCase):
         newer = self.release({}, core='v2')
         result = self.run_check('--core-variable', 'CORE_ADDRESS', older, newer, CORE_ADDRESS=str(self.root / 'none'))
         self.assertNotEqual(result.returncode, 0)
+
+    def test_a_core_changelog_that_is_not_in_the_core_is_refused(self):
+        self.core_releases()
+        older = self.release({MASTER: self.master('classpath:platform/changelog/platform-three.yaml')})
+        self.refused('platform-three', '--core-variable', 'CORE_ADDRESS', older, self.release({}, core='v2'),
+                     CORE_ADDRESS=str(self.core.directory))
+
+    def test_a_core_without_change_sets_under_the_directory_taken_whole_is_refused(self):
+        self.core.commit({'readme': 'a\n'}, tag='v1')
+        self.core.commit({'one/src/main/resources/db/002.sql': 'DROP TABLE one;\n'}, tag='v2')
+        older = self.release({MASTER: 'databaseChangeLog:\n  - includeAll:\n      path: classpath:platform/changelog\n'})
+        self.refused('platform/changelog', '--core-variable', 'CORE_ADDRESS', older, self.release({}, core='v2'),
+                     CORE_ADDRESS=str(self.core.directory))
+
+    def test_core_change_sets_in_xml_are_refused(self):
+        self.core_releases()
+        self.core.commit({'one/src/main/resources/platform/changelog/platform-one/003.xml': '<dropTable tableName="one"/>\n'}, tag='v3')
+        older = self.release({MASTER: self.master('classpath:platform/changelog/platform-one.yaml')})
+        self.refused('003.xml', '--core-variable', 'CORE_ADDRESS', older, self.release({}, core='v3'),
+                     CORE_ADDRESS=str(self.core.directory))
+
+    def test_an_empty_core_version_is_refused(self):
+        older = self.release({MASTER: self.master('classpath:platform/changelog/platform-one.yaml')}, core='')
+        self.refused('.platform-version', older, self.release({}, core=''))
 
     def test_the_way_back_counts_labels_only(self):
         older = self.release({MASTER: self.master()})

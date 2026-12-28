@@ -32,6 +32,7 @@ const [, action, tag, ...rest] = process.argv.slice(2);
 const state = process.env.GH_STATE;
 const release = path.join(state, tag);
 fs.appendFileSync(path.join(state, 'calls.log'), process.argv.slice(2).join(' ') + '\\n');
+fs.appendFileSync(path.join(state, 'tokens.log'), action + ' ' + process.env.GH_TOKEN + '\\n');
 if (action === 'view') {
   if (!fs.existsSync(release)) {
     console.error('release not found');
@@ -50,7 +51,7 @@ async function put(root, file, content) {
   await writeFile(path.join(root, file), content);
 }
 
-async function sandbox(t) {
+async function sandbox(t, extraEnv = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'core-package-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const core = path.join(root, 'core');
@@ -82,7 +83,7 @@ async function sandbox(t) {
   git('tag', '-a', '-m', 'v1.2.3', 'v1.2.3');
   git('remote', 'add', 'origin', origin);
 
-  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_STATE: state };
+  const env = { ...process.env, ...extraEnv, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_STATE: state };
   const script = (...args) => spawnSync(process.execPath, [path.join(core, 'scripts/core-package.mjs'), ...args], { cwd: core, encoding: 'utf8', env });
   const calls = async () => {
     const log = await readFile(path.join(state, 'calls.log'), 'utf8').catch(() => '');
@@ -195,6 +196,34 @@ test('выпуск с одним вложением из двух не допи�
   assert.equal(done.status, 1);
   assert.match(done.stderr, /gh release delete-asset v1\.2\.3 core-1\.2\.3\.tar\.gz/);
   assert.deepEqual(await calls(), []);
+});
+
+// REQ-PUBLISHING-017
+test('сборка тега не получает токенов вызывающего, а выкладка получает', async (t) => {
+  const secret = 'ghs_must_not_reach_the_build';
+  const carriers = {
+    GH_TOKEN: secret,
+    GITHUB_TOKEN: secret,
+    GIT_HOST_TOKEN: secret,
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.https://x-access-token:${secret}@github.com/.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/',
+  };
+  const { root, core, state, git, commit, script } = await sandbox(t, carriers);
+  const seen = path.join(root, 'build.env');
+  await put(core, 'scripts/install-local.sh', `${INSTALL}env > '${seen}'\n`);
+  commit('build records its environment');
+  git('tag', 'v1.2.4');
+
+  const done = script('publish', '1.2.4');
+  assert.equal(done.status, 0, done.stderr);
+
+  const build = await readFile(seen, 'utf8');
+  assert.doesNotMatch(build, /^(GH_TOKEN|GITHUB_TOKEN)=/m);
+  assert.ok(!build.includes(secret), build.split('\n').filter((line) => line.includes(secret)).join('\n'));
+  assert.match(build, /^PATH=/m);
+  assert.match(build, /^HOME=/m);
+  assert.match(await readFile(path.join(state, 'tokens.log'), 'utf8'), new RegExp(`^create ${secret}$`, 'm'));
 });
 
 // REQ-RELEASE-028, REQ-PUBLISHING-003

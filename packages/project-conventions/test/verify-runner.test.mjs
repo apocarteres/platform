@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { environmentWithoutGit } from '../lib/release/git.mjs';
 
@@ -25,6 +25,7 @@ case "$1 $2" in
     esac ;;
 esac
 [ "$1 $2" = "exec -i" ] && cat >/dev/null
+[ "$1" = cp ] && [ "\${2%.json}" != "$2" ] && echo '{"checks":["check"],"run":{"command":"mise run check","exitCode":0},"commit":"'"$(basename "$2" .json)"'"}' > "$3"
 exit 0
 `;
 
@@ -33,6 +34,9 @@ async function sandbox(init) {
   await mkdir(path.join(root, 'scripts/verify-runner'), { recursive: true });
   await mkdir(path.join(root, 'bin'));
   await copyFile(path.join(CORE, RUNNER), path.join(root, RUNNER));
+  await mkdir(path.join(root, 'packages'));
+  await symlink(path.join(CORE, 'packages/project-conventions'), path.join(root, 'packages/project-conventions'));
+  await writeFile(path.join(root, '.gitignore'), 'target/\nbin/\npackages/\ndocker-calls.log\n');
   await writeFile(path.join(root, 'scripts/verify-runner/Dockerfile'), 'FROM scratch\n');
   await writeFile(path.join(root, 'bin/docker'), FAKE_DOCKER);
   await chmod(path.join(root, 'bin/docker'), 0o755);
@@ -102,6 +106,37 @@ test('контейнер с init — прогон идёт', async () => {
     const passed = await one.runner('verify');
     assert.equal(passed.code, 0, passed.output);
     assert.ok((await one.calls()).some((call) => call.startsWith('restart ')));
+  } finally {
+    await one.stop();
+  }
+});
+
+// REQ-QUALITY-004, REQ-RELEASE-003
+test('--check приносит расписку об одном check, убирает её из контейнера и при имеющейся расписке не гоняет', async () => {
+  const one = await sandbox('true');
+  try {
+    const passed = await one.runner('verify', '--check');
+    assert.equal(passed.code, 0, passed.output);
+    const calls = await one.calls();
+    assert.ok(calls.some((call) => call.includes('receipt --checks check -- mise run check')), passed.output);
+    assert.equal(calls.some((call) => call.includes('mise run verify')), false, 'прогнан полный набор');
+    assert.ok(calls.some((call) => /^exec platform-verify-runner rm -f \/work\/src\/target\/verify\/[0-9a-f]{40}\.json$/.test(call)));
+
+    const again = await one.runner('verify', '--check');
+    assert.equal(again.code, 0, again.output);
+    assert.match(again.output, /Расписка на [0-9a-f]{8} есть: check/);
+    assert.equal((await one.calls()).length, calls.length, 'контейнер тронут при имеющейся расписке');
+  } finally {
+    await one.stop();
+  }
+});
+
+test('--check и --run вместе — отказ', async () => {
+  const one = await sandbox('true');
+  try {
+    const refused = await one.runner('verify', '--check', '--run', 'true');
+    assert.equal(refused.code, 1);
+    assert.match(refused.output, /не задаются вместе/);
   } finally {
     await one.stop();
   }

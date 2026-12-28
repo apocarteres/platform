@@ -9,6 +9,7 @@ import { nextReleaseId, openRelease, releaseTag, ticketId, unassignedDoneTickets
 import { findObligationDebts, obligationState, overdueObligations, pendingObligations } from '../lib/release/obligations.mjs';
 import { accountCommit, adoptCycle, cancelRelease, closability, closeRelease, commitsWithoutATicket, dropFromComposition, finishRelease, openNext, satisfyObligation } from '../lib/release/cycle.mjs';
 import { writeReceipt } from '../lib/release/receipt.mjs';
+import { localStanding } from '../lib/store/gate.mjs';
 import { createTag, environmentWithoutGit, headCommit, moveTag, workingTreeClean } from '../lib/release/git.mjs';
 import { refreshCompositionLinks } from '../lib/docs/releases-index.mjs';
 import { checkDocumentation } from '../lib/docs/check-docs.mjs';
@@ -157,6 +158,32 @@ test('выпуск не закрывается без расписки, при �
     await writeFile(path.join(root, 'docs/tickets/closed/done-two.md'), ticket('TICKET-DONE-TWO', 'done'));
     const dirty = await closability(root, { scheme: 'date' });
     assert.ok(dirty.problems.some((problem) => problem.includes('дерево не чисто')));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// REQ-RELEASE-003, REQ-QUALITY-004
+test('расписка об одном check выпуск не закрывает и не заслоняет расписку о verify на то же дерево кода', async () => {
+  const root = await project();
+  try {
+    await openNext(root, { scheme: 'date', today: FIXED_DAY });
+    await writeFile(path.join(root, 'docs/tickets/closed/done-one.md'), ticket('TICKET-DONE-ONE', 'done'));
+    const verified = await commitAll(root);
+    const checkOnly = (commit) => ({ ...RECEIPT(commit, '2026-09-07T00:00:00Z'), checks: ['check'] });
+
+    await writeReceipt(root, checkOnly(verified));
+    const refused = /не покрывает verify: наблюдались только check/;
+    assert.match((await closability(root, { scheme: 'date' })).problems.join('\n'), refused);
+    assert.match((await localStanding(root, {})).problems.join('\n'), refused);
+
+    await writeReceipt(root, RECEIPT(verified, '2026-09-07T00:00:00Z'));
+    await writeFile(path.join(root, 'docs/note.md'), '---\nid: NOTE\n---\n');
+    const documented = await commitAll(root);
+    await writeReceipt(root, checkOnly(documented));
+    const standing = await localStanding(root, {});
+    assert.equal(standing.receipt.commit, verified);
+    assert.doesNotMatch((await closability(root, { scheme: 'date' })).problems.join('\n'), /не покрывает|Нет расписки/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

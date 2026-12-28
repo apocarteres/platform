@@ -36,7 +36,8 @@ weaken the core's.
 There are exactly two suites with fixed names (`REQ-QUALITY-001`): `check`,
 a fast gate run before every push, and `verify`, everything that can be
 checked locally, including integration tests and builds. A `pre-push` hook
-runs `check` or requires proof that `verify` passed (`REQ-QUALITY-004`). A
+runs `check`, or accepts proof that it already passed (`REQ-QUALITY-004`);
+`verify` is asked for when a release is closed. A
 failed check names the file, the place and the clause, and when the project
 cannot fix the cause itself, the way to report it to the core.
 
@@ -55,7 +56,8 @@ requires that the debt stops growing.
 check,verify -- <command>` runs the suite and, only if it succeeds, writes a
 receipt for the exact code tree of the commit (`REQ-RELEASE-027`). The push
 gate (`conventions attested`) and the release accept only a receipt for the
-same tree; a commit that changes only documentation carries the receipt over.
+same tree, and the release only one that names `verify`; a commit that changes
+only documentation carries the receipt over.
 
 ## Release cycle
 

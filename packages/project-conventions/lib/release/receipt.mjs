@@ -21,6 +21,18 @@ export function attested(receipt) {
   return typeof run?.command === 'string' && run.command.trim() !== '' && run.exitCode === 0;
 }
 
+// REQ-QUALITY-003, REQ-RELEASE-003
+export function uncovered(receipt, checks) {
+  const passed = receipt.checks ?? [];
+  return checks.filter((one) => !passed.includes(one) && !(one === 'check' && passed.includes('verify')));
+}
+
+// REQ-RELEASE-003
+export function uncoveredProblem(receipt, commit) {
+  return `Расписка для ${commit.slice(0, 8)} не покрывает verify: наблюдались только ${(receipt.checks ?? []).join(', ')}.`
+    + ' Пройдите verify и запишите расписку: conventions receipt --checks verify -- <команда набора>';
+}
+
 export async function readReceipt(root, commit) {
   try {
     return JSON.parse(await readFile(receiptPath(root, commit), 'utf8'));
@@ -48,12 +60,13 @@ export async function recordedReceipts(root) {
 }
 
 // REQ-RELEASE-045
-export async function receiptFor(root, commit, { treeOf }) {
+export async function receiptFor(root, commit, { treeOf, checks = ['verify'] }) {
+  const serves = (receipt) => attested(receipt) && uncovered(receipt, checks).length === 0;
   const exact = await readReceipt(root, commit);
-  if (exact !== null) return { receipt: exact, carriedFrom: null };
+  if (exact !== null && serves(exact)) return { receipt: exact, carriedFrom: null };
   const tree = await treeOf(commit);
   for (const candidate of await recordedReceipts(root)) {
-    if (candidate.commit === commit || !attested(candidate)) continue;
+    if (candidate.commit === commit || !serves(candidate)) continue;
     let theirs;
     try {
       theirs = await treeOf(candidate.commit);
@@ -62,16 +75,16 @@ export async function receiptFor(root, commit, { treeOf }) {
     }
     if (theirs === tree) return { receipt: candidate, carriedFrom: candidate.commit };
   }
-  return { receipt: null, carriedFrom: null };
+  return { receipt: exact, carriedFrom: null };
 }
 
 // REQ-QUALITY-004, REQ-RELEASE-045
 export async function attestation(root, commit, { treeOf, checks = ['verify'] }) {
-  const { receipt, carriedFrom } = await receiptFor(root, commit, { treeOf });
+  const { receipt, carriedFrom } = await receiptFor(root, commit, { treeOf, checks });
   if (receipt === null || !attested(receipt)) {
     return { attested: false, reason: `расписки о пройденном ${checks.join(', ')} на дерево кода ${commit.slice(0, 8)} нет` };
   }
-  const missing = checks.filter((one) => !(receipt.checks ?? []).includes(one));
+  const missing = uncovered(receipt, checks);
   if (missing.length > 0) {
     return { attested: false, reason: `расписка ${receipt.commit.slice(0, 8)} не покрывает наборы: ${missing.join(', ')}` };
   }

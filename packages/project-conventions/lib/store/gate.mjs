@@ -1,6 +1,6 @@
 import { releaseTag, shipsResult, ticketId, withdrawn } from '../release/documents.mjs';
 import { loadObligations, overdueObligations } from '../release/obligations.mjs';
-import { attested, receiptFor } from '../release/receipt.mjs';
+import { attested, receiptFor, uncovered, uncoveredProblem } from '../release/receipt.mjs';
 import { commitsInRange, revertCommit, ticketsOf } from '../release/commits.mjs';
 import { majorProblem, migrationProblem, misplacedProblem, upgradeCost } from '../release/changes.mjs';
 import { fullRunProblem } from '../release/full-run.mjs';
@@ -39,6 +39,8 @@ export async function localStanding(root, config) {
   } else if (!attested(found.receipt)) {
     problems.push(`Расписка для ${commit.slice(0, 8)} не содержит признака прогона: наборы заявлены, но не наблюдались.`
       + ' Перезапишите её командой conventions receipt');
+  } else if (uncovered(found.receipt, ['verify']).length > 0) {
+    problems.push(uncoveredProblem(found.receipt, commit));
   } else if (found.carriedFrom !== null) {
     problems.push(...await documentsSinceTheReceipt(root, config, found.carriedFrom));
   }

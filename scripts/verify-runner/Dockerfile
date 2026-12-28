@@ -13,6 +13,7 @@ RUN apt-get update \
         curl \
         git \
         pkg-config \
+        procps \
         python3 \
         tar \
         unzip \

@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# REQ-QUALITY-004: шлагбаум перед отправкой изменений — расписка о пройденном
-# verify на отправляемое дерево кода. Набор гоняется один раз: mise run verify
-# либо mise run verify-runner (CORE-OPS-088). Обход в исключительном случае:
+# REQ-QUALITY-004: шлагбаум перед отправкой изменений — обычный набор check.
+# Расписка о check или verify на дерево отправляемого кода заменяет прогон: так
+# отправляют с машины без Docker (mise run verify-runner -- --check). Расписку о
+# verify требует не отправка, а закрытие выпуска. Обход в исключительном случае:
 # git push --no-verify.
 
 # CORE-OPS-088: корень — рабочее дерево, из которого отправляют, а не место
 # ссылки на хук: из отдельного рабочего дерева git зовёт хук общего каталога.
 ROOT_DIR="$(git rev-parse --show-toplevel)"
+# REQ-QUALITY-004: git отдаёт хуку переменные этого репозитория, а тесты набора
+# заводят свои репозитории.
+unset $(git rev-parse --local-env-vars)
+cd "$ROOT_DIR"
 EMPTY="0000000000000000000000000000000000000000"
+
+conventions() {
+  node "$ROOT_DIR/packages/project-conventions/bin/conventions.mjs" "$@" --root "$ROOT_DIR"
+}
 
 # REQ-QUALITY-004, REQ-RELEASE-041: сверяется отправляемый диапазон, а не вся
 # история. Сверка всей истории не дала бы отправить ничего проекту, у которого
 # такой коммит уже отправлен: он исправляется вперёд, а не отказом на отправке.
+unproven=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ "$local_sha" = "$EMPTY" ] && continue
   if [ "$remote_sha" = "$EMPTY" ]; then
@@ -22,12 +32,18 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     range="$remote_sha..$local_sha"
   fi
   printf '[pre-push] conventions commits --range %s\n' "$range"
-  node "$ROOT_DIR/packages/project-conventions/bin/conventions.mjs" commits --range "$range" --root "$ROOT_DIR"
-  printf '[pre-push] conventions attested --commit %s\n' "$local_sha"
-  node "$ROOT_DIR/packages/project-conventions/bin/conventions.mjs" attested --commit "$local_sha" --root "$ROOT_DIR"
+  conventions commits --range "$range"
+  if ! conventions attested --commit "$local_sha" --checks check 2>/dev/null; then
+    unproven="$local_sha"
+  fi
 done
+
+if [ -n "$unproven" ]; then
+  printf '[pre-push] расписки о check на %s нет: mise run check\n' "${unproven:0:8}"
+  exec mise run check </dev/null
+fi
 
 # CORE-OPS-091: расписка переносится по дереву кода, а документы вне его;
 # их согласованность проверяется здесь, как при закрытии выпуска (REQ-RELEASE-045).
 printf '[pre-push] conventions docs-check\n'
-node "$ROOT_DIR/packages/project-conventions/bin/conventions.mjs" docs-check --root "$ROOT_DIR"
+conventions docs-check

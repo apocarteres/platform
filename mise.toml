@@ -90,7 +90,6 @@ run = "node scripts/core-package.mjs pack \"$@\""
 # REQ-PUBLISHING-017
 [tasks.core-publish]
 description = "Выложить пакет тега вложениями выпуска GitHub: mise run core-publish -- X.Y.Z"
-tools = { gh = "2.107.0" }
 run = "node scripts/core-package.mjs publish \"$@\""
 
 [tasks.check]

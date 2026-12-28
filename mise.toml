@@ -82,6 +82,17 @@ run = "./mvnw --batch-mode --no-transfer-progress verify"
 description = "Опубликовать ядро локально: Maven в ~/.m2, npm-архив в target/local-packages"
 run = "scripts/install-local.sh \"$@\""
 
+# REQ-PUBLISHING-017: пакет собранных файлов из чистого клона тега
+[tasks.core-package]
+description = "Собрать пакет тега в target/core-package: mise run core-package -- X.Y.Z"
+run = "node scripts/core-package.mjs pack \"$@\""
+
+# REQ-PUBLISHING-017
+[tasks.core-publish]
+description = "Выложить пакет тега вложениями выпуска GitHub: mise run core-publish -- X.Y.Z"
+tools = { gh = "2.107.0" }
+run = "node scripts/core-package.mjs publish \"$@\""
+
 [tasks.check]
 description = "Быстрый шлагбаум перед отправкой: документация, правила, тесты пакета и Java-модулей"
 run = [
@@ -162,7 +173,8 @@ description = "Закрыть выпуск: тег на коммите с рас
 run = [
   "node packages/project-conventions/bin/conventions.mjs release close",
   "mise run install-local",
-  "node packages/project-conventions/bin/conventions.mjs release finish --note \"публикация артефактов ядра: mise run install-local\"",
+  "mise run core-publish",
+  "node packages/project-conventions/bin/conventions.mjs release finish --note \"публикация артефактов ядра: mise run install-local и mise run core-publish\"",
 ]
 
 [tasks.release-open]

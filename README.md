@@ -43,9 +43,10 @@ others). They are an offer, not a condition: a project may use its own
 implementation of the same contract.
 
 **Getting the artifacts.** Nothing is published to Maven Central or npm. Pin a
-release tag, check it out and run `mise run install-local`; see
-[local publishing](docs/runbooks/local-publishing.md). Tools are pinned in
-`mise.toml`.
+release tag, check it out and run `mise run install-local`; or take the built
+files attached to the GitHub release of that tag and check them against the
+commit and the sums. See [local publishing](docs/runbooks/local-publishing.md).
+Tools are pinned in `mise.toml`.
 
 **Documentation** is written in Russian: [docs/INDEX.md](docs/INDEX.md).
 The ideas behind the rules are explained in English in
@@ -105,7 +106,9 @@ Apache-2.0 two years after its release.
 
 **Получение артефактов.** Ничего не публикуется в Maven Central и npm.
 Закрепить тег выпуска, переключиться на него и выполнить
-`mise run install-local`, см. [локальная публикация](docs/runbooks/local-publishing.md).
+`mise run install-local` — либо взять собранные файлы из вложений выпуска GitHub
+этого тега, сверив коммит и суммы; см.
+[локальная публикация](docs/runbooks/local-publishing.md).
 Инструменты закреплены в `mise.toml`.
 
 **Документация** — [docs/INDEX.md](docs/INDEX.md); обзор идей на английском —

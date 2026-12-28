@@ -11,6 +11,16 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GROUP = ['io', 'github', 'apocarteres', 'platform'];
 const MANIFEST = 'manifest.json';
+// REQ-PUBLISHING-017
+const BUILD_ENV = [
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE',
+  'JAVA_HOME', 'JAVA_TOOL_OPTIONS', 'MAVEN_USER_HOME', 'MVNW_REPOURL',
+  'MISE_DATA_DIR', 'MISE_CACHE_DIR', 'MISE_CONFIG_DIR', 'MISE_STATE_DIR',
+  'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+  'GH_CONFIG_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT',
+];
 const USAGE = `использование: core-package.mjs pack|publish [X.Y.Z]
   pack     собрать core-X.Y.Z.tar.gz из чистого клона тега в target/core-package
   publish  собрать и выложить вложениями выпуска GitHub тега
@@ -125,7 +135,8 @@ function build(clone, version, repository) {
   const script = path.join(clone, 'scripts', 'install-local.sh');
   const pinned = existsSync(path.join(clone, 'mise.toml'));
   const [command, args] = pinned ? ['mise', ['-C', clone, 'exec', '--', script, version]] : [script, [version]];
-  const env = { ...process.env, MAVEN_OPTS: mavenOptions(repository), MISE_TRUSTED_CONFIG_PATHS: clone };
+  const inherited = Object.fromEntries(BUILD_ENV.filter((name) => name in process.env).map((name) => [name, process.env[name]]));
+  const env = { ...inherited, MAVEN_OPTS: mavenOptions(repository), MISE_TRUSTED_CONFIG_PATHS: clone };
   const done = run(command, args, { cwd: clone, env, stdio: ['ignore', 'inherit', 'inherit'] });
   if (done.status !== 0) throw new Refusal(`Сборка v${version} не удалась с кодом ${done.status}, пакет не собран`);
 }

@@ -8,7 +8,7 @@ import {
 import {
   loadObligations, obligationState, overdueObligations, pendingObligations, readState, writeState,
 } from './obligations.mjs';
-import { attested, receiptFor } from './receipt.mjs';
+import { attested, receiptFor, uncovered, uncoveredProblem } from './receipt.mjs';
 import { COST_SECTION, costSection, majorProblem, migrationProblem, misplacedProblem, upgradeCost } from './changes.mjs';
 import {
   commitStanding, commitsInRange, reachableSince, ticketIdsAt, ticketOf, tipOf,
@@ -50,6 +50,8 @@ export async function closability(root, { scheme, retagging = false }) {
   } else if (!attested(receipt)) {
     problems.push(`Расписка для ${commit.slice(0, 8)} не содержит признака прогона: наборы заявлены, но не наблюдались.`
       + ' Перезапишите её командой conventions receipt: заявить набор вручную контур выпуска не позволяет');
+  } else if (uncovered(receipt, ['verify']).length > 0) {
+    problems.push(uncoveredProblem(receipt, commit));
   } else if (found.carriedFrom !== null) {
     // REQ-RELEASE-045
     problems.push(...await documentsSinceTheReceipt(root, config, found.carriedFrom));

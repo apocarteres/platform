@@ -252,10 +252,17 @@ async function attestedCommand(root, parsed) {
     refuse(USAGE.attested, `коммит не найден: ${parsed.values.get('--commit')}`);
     return;
   }
-  const found = await attestation(root, commit, { treeOf: (sha) => codeTree(root, sha) });
+  const checks = (parsed.values.get('--checks') ?? 'verify').split(',').map((one) => one.trim()).filter((one) => one !== '');
+  if (checks.length === 0) {
+    refuse(USAGE.attested, '--checks требует непустой перечень наборов');
+    return;
+  }
+  const found = await attestation(root, commit, { treeOf: (sha) => codeTree(root, sha), checks });
   if (!found.attested) {
     console.error(`Шлагбаум не пройден: ${found.reason}.`);
-    console.error('Прогоните набор и запишите расписку: mise run verify либо DOCKER_CONTEXT=<машина сборки> mise run verify-runner');
+    console.error(checks.includes('verify')
+      ? 'Прогоните набор и запишите расписку: mise run verify либо DOCKER_CONTEXT=<машина сборки> mise run verify-runner'
+      : `Прогоните набор и запишите расписку: conventions receipt --checks ${checks.join(',')} -- <команда набора>`);
     process.exitCode = 1;
     return;
   }
@@ -451,8 +458,9 @@ const USAGE = {
     + '\n  --check сверяет внешнее хранилище задач и выпусков с контрактом ядра; --operations между выпусками открывает и отменяет пробный выпуск.',
   health: 'conventions health --url <адрес состояния сервиса> [--timeout <с>]',
   unknown: 'conventions unknown --url <адрес сайта> [--timeout <с>]',
-  attested: 'conventions attested [--commit <ref>] [--root <path>]'
-    + '\n  Отвечает, есть ли расписка о пройденном verify на дерево кода коммита; без неё — отказ.',
+  attested: 'conventions attested [--commit <ref>] [--checks <набор[,набор...]>] [--root <path>]'
+    + '\n  Отвечает, есть ли расписка о пройденных наборах (по умолчанию verify) на дерево кода коммита; без неё — отказ.'
+    + '\n  Расписка о verify покрывает и check.',
   migrations: 'conventions migrations --unreleased [--tag <тег выпуска>] [--root <path>]'
     + '\n  Печатает переходы базы, которых нет ни в одном выпущенном выпуске, и порядок развёртывания: order=switch или order=downtime.'
     + '\n  Развёртываемый выпуск выпущенным не считается. Его тег называет --tag; без ключа при внешнем хранилище это тег на HEAD.'
@@ -549,7 +557,7 @@ const SPEC = {
   unknown: { values: ['--url', '--timeout'] },
   'static-check': { values: ['--url', '--component', '--previous', '--timeout'] },
   migrations: { flags: ['--unreleased'], values: ['--tag'] },
-  attested: { values: ['--commit'] },
+  attested: { values: ['--commit', '--checks'] },
   'upgrade-report': { values: ['--from', '--to'] },
   'jvm-args': { values: ['--env', '--archive', '--aot'] },
   deps: { values: ['--dir', '--state', '--tools'], flags: ['--record'] },

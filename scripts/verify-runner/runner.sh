@@ -26,6 +26,7 @@ usage() {
 Usage:
   mise run verify-runner-prepare              подготовить образ и контейнер
   mise run verify-runner -- [--commit REF]    прогнать verify в контейнере
+  mise run verify-runner -- --check           прогнать только check: расписка для отправки
   mise run verify-runner -- --run "<команда>"  прогнать в контейнере только названное; расписки нет
 
 Docker выбирается текущим контекстом: DOCKER_CONTEXT=<контекст> mise run verify-runner
@@ -86,15 +87,24 @@ in_container() {
 verify() {
   local commit="HEAD"
   local only=""
+  local check=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --commit) commit="${2:?--commit требует значения}"; shift 2 ;;
       --run) only="${2:?--run требует команды}"; shift 2 ;;
+      --check) check=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; fail "неизвестный ключ: $1" ;;
     esac
   done
   commit="$(git -C "$ROOT_DIR" rev-parse "$commit^{commit}")"
+  [ -z "$check" ] || [ -z "$only" ] || fail "--check и --run не задаются вместе"
+  # REQ-QUALITY-004, REQ-RELEASE-003: имеющаяся расписка о verify не затирается
+  # распиской об одном check.
+  if [ -n "$check" ] && node "$ROOT_DIR/packages/project-conventions/bin/conventions.mjs" \
+    attested --commit "$commit" --checks check --root "$ROOT_DIR" 2>/dev/null; then
+    return
+  fi
   require_container
   log "контекст Docker: $(docker context show); коммит $commit"
   docker restart "$CONTAINER" >/dev/null
@@ -119,6 +129,15 @@ verify() {
   if [ -n "$only" ]; then
     in_container "eval \"\$(mise activate bash --shims)\" && $only"
     log "названное выполнено в контейнере; набор verify не прогонялся, расписки нет"
+    return
+  fi
+  if [ -n "$check" ]; then
+    in_container 'eval "$(mise activate bash --shims)" && scripts/web.sh install && node packages/project-conventions/bin/conventions.mjs receipt --checks check -- mise run check'
+    mkdir -p "$ROOT_DIR/target/verify"
+    docker cp "$CONTAINER:/work/src/target/verify/$commit.json" "$ROOT_DIR/target/verify/$commit.json"
+    # REQ-RELEASE-003: полный прогон переносит расписки контейнера все разом
+    docker exec "$CONTAINER" rm -f "/work/src/target/verify/$commit.json"
+    log "check пройден в контейнере; расписка перенесена: target/verify/$commit.json"
     return
   fi
   in_container 'eval "$(mise activate bash --shims)" && mise run verify'

@@ -590,8 +590,17 @@ test('attested отвечает по расписке на дерево кода
     await git('-C', root, 'commit', '--quiet', '-am', 'OPS-001 код снова');
     assert.equal((await conventions(root, 'attested')).code, 1);
 
+    const unchecked = await conventions(root, 'attested', '--checks', 'check');
+    assert.equal(unchecked.code, 1);
+    assert.match(unchecked.output, /пройденном check [\s\S]*conventions receipt --checks check/);
+
     await conventions(root, 'receipt', '--checks', 'check', '--', 'true');
     assert.match((await conventions(root, 'attested')).output, /не покрывает наборы: verify/);
+    // REQ-QUALITY-004
+    assert.match((await conventions(root, 'attested', '--checks', 'check')).output, /Расписка на [0-9a-f]{8} есть: check\./);
+    await conventions(root, 'receipt', '--checks', 'verify', '--', 'true');
+    assert.equal((await conventions(root, 'attested', '--checks', 'check')).code, 0, 'verify содержит check целиком');
+    assert.equal((await conventions(root, 'attested', '--checks', ',')).code, 2);
 
     const head = (await git('-C', root, 'rev-parse', 'HEAD')).stdout.trim();
     await writeFile(path.join(root, 'target/verify', `${head}.json`),

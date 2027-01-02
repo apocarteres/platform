@@ -53,6 +53,8 @@
     <tomcat.version>11.0.30</tomcat.version>
     <!-- REQ-DEPS-005, PLT-17 -->
     <postgresql.version>42.7.15</postgresql.version>
+    <!-- REQ-DEPS-005, PLT-51 -->
+    <commons-lang3.version>3.22.0</commons-lang3.version>
     <!-- REQ-DEPS-005, PLT-21: Spring Boot 4.0.10 управляет 3.1.8 и 2.21.8, 4.0.11 — 3.1.9 и 2.21.9 -->
     <jackson.version>3.1.10</jackson.version>
     <jackson2.version>2.21.10</jackson2.version>
@@ -85,6 +87,11 @@
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
         <version>${postgresql.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.commons</groupId>
+        <artifactId>commons-lang3</artifactId>
+        <version>${commons-lang3.version}</version>
       </dependency>
       <!-- REQ-DEPS-005: наборы Jackson раньше spring-boot-dependencies — при импорте побеждает первый -->
       <dependency>

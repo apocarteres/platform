@@ -1,0 +1,16 @@
+databaseChangeLog:
+  - changeSet:
+      id: commons-lang-load-data
+      author: platform
+      changes:
+        - createTable:
+            tableName: loaded_row
+            columns:
+              - column: { name: id, type: bigint }
+              - column: { name: title, type: varchar(100) }
+        - loadData:
+            file: commons-lang/rows.csv
+            tableName: loaded_row
+            columns:
+              - column: { name: id, type: NUMERIC }
+              - column: { name: title, type: STRING }

@@ -347,6 +347,33 @@ test('уязвимость другого продукта из перечня �
 });
 
 // REQ-DEPS-012
+test('уязвимости сервера SSH-1 и Erlang/OTP не роняют набор на jagged-ssh, а любая другая на ней роняет', async () => {
+  const ssh = byCpe('cpe:2.3:a:ssh:ssh:*:*:*:*:*:*:*:*');
+  const finding = (id, details = ssh) => match('jagged-ssh', '1.0.0', id, 'High', details);
+  const others = [finding('CVE-2001-0471'), finding('CVE-2011-0766')];
+  const jagged = { file: 'jagged-ssh-1.0.0.jar', line: 'com.exceptionfactory.jagged:jagged-ssh:jar:1.0.0:compile' };
+  const service = (...matches) => ({ nested: [jagged.file], listed: [jagged], answer: { matches } });
+  await on(service(...others), async (root) => {
+    const answer = await audited(root);
+    assert.equal(answer.code, 0, answer.output);
+    assert.match(answer.output, /по перечню ядра \(REQ-DEPS-012\): 2\./);
+    assert.match(answer.output, /jagged-ssh\s+1\.0\.0\s+9\.9\.9\s+CVE-2001-0471\s+High\s+журнал попыток входа сервера SSH-1/);
+    assert.match(answer.output, /jagged-ssh\s+1\.0\.0\s+9\.9\.9\s+CVE-2011-0766\s+High\s+предсказуемые случайные числа библиотеки ssh из Erlang\/OTP/);
+  });
+  await on(service(...others, finding('CVE-2099-0001')), async (root) => {
+    const answer = await audited(root);
+    assert.equal(answer.code, 1, answer.output);
+    assert.match(answer.output, /не пройден: уровня High и выше — 1, из них только по имени продукта — 1/);
+  });
+  const blocking = (one, group) => sorted({ matches: [one] }, [{ group, artifact: 'jagged-ssh', version: '1.0.0' }]).blocking.map(({ id }) => id);
+  for (const id of ['CVE-2001-0471', 'CVE-2011-0766']) {
+    assert.deepEqual(blocking(finding(id), 'com.exceptionfactory.jagged'), []);
+    assert.deepEqual(blocking(finding(id), 'example.other'), [id]);
+    assert.deepEqual(blocking(finding(id, direct), 'com.exceptionfactory.jagged'), [id]);
+  }
+});
+
+// REQ-DEPS-012
 test('полная запись ignore исключает уязвимость этой библиотеки под всеми номерами и печатается с причиной', async () => {
   const rule = { vulnerability: 'GHSA-1', reason: 'не вызывается:\n  задача X-1', package: { name: 'core', version: '1' } };
   const cpe = byCpe('cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*');

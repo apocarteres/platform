@@ -21,6 +21,7 @@ const VULNERABLE = [
   ['org.apache.kafka', 'kafka-clients', '4.1.2'],
   ['org.apache.logging.log4j', 'log4j-core', '2.25.3'],
   ['org.apache.tomcat.embed', 'tomcat-embed-core', '11.0.30'],
+  ['com.exceptionfactory.jagged', 'jagged-ssh', '1.0.0'],
 ];
 
 function pom(dependencies) {
@@ -93,12 +94,14 @@ test('аудит собранной службы отказывает на за�
     } else {
       missing.push('совпадений только по имени продукта уровня High и выше');
     }
-    const others = high(foreign, 'tomcat-embed-core', '11.0.30');
-    if (others.length > 0) {
-      const own = [...exact, ...similar].filter((one) => one.name === 'tomcat-embed-core').map((one) => one.id);
-      assert.deepEqual(others.filter((id) => own.includes(id)), [], output);
-    } else {
-      missing.push('уязвимостей другого продукта по перечню ядра');
+    for (const [library, version] of [['tomcat-embed-core', '11.0.30'], ['jagged-ssh', '1.0.0']]) {
+      const others = high(foreign, library, version);
+      if (others.length > 0) {
+        const own = [...exact, ...similar].filter((one) => one.name === library).map((one) => one.id);
+        assert.deepEqual(others.filter((id) => own.includes(id)), [], output);
+      } else {
+        missing.push(`уязвимостей другого продукта по перечню ядра у ${library} ${version}`);
+      }
     }
     if (missing.length > 0) t.diagnostic(`база не показала: ${missing.join(', ')}; эти роды проверяют сохранённые образцы`);
   } finally {

@@ -41,6 +41,16 @@ const OF_OTHER_PRODUCTS = [
     groups: ['org.apache.tomcat.embed', 'org.apache.tomcat'],
     reason: 'права на файлы пакета Tomcat для Red Hat, в библиотеках Maven этих файлов нет',
   },
+  {
+    ids: ['CVE-2001-0471'],
+    groups: ['com.exceptionfactory.jagged'],
+    reason: 'журнал попыток входа сервера SSH-1 до 1.2.30, в библиотеке шифрования age сервера нет',
+  },
+  {
+    ids: ['CVE-2011-0766'],
+    groups: ['com.exceptionfactory.jagged'],
+    reason: 'предсказуемые случайные числа библиотеки ssh из Erlang/OTP, её кода в библиотеке шифрования age нет',
+  },
 ];
 
 // REQ-DEPS-011
